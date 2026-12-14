@@ -150,7 +150,11 @@ class ListeningService : Service() {
             Log.w(TAG, "Embedding fehlgeschlagen", t); null
         }
         val id = synchronized(Session.tracker) {
-            Session.tracker.assign(embedding, seconds, reliable = seconds >= RELIABLE_SEGMENT_SEC)
+            Session.tracker.assign(
+                embedding, seconds,
+                reliable = seconds >= RELIABLE_SEGMENT_SEC,
+                audio = samples,
+            )
         }
         Session.publishShares(lastSpeakerId = id ?: Session.state.value.lastSpeakerId)
     }

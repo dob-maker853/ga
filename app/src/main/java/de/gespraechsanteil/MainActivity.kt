@@ -123,7 +123,7 @@ fun MainScreen() {
                     }
                     item {
                         Text(
-                            "Tippe auf eine Person, um sie umzubenennen.",
+                            "Tippe auf eine Person, um sie anzuhören, umzubenennen oder mit einer anderen zusammenzulegen.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -163,7 +163,7 @@ fun MainScreen() {
         }
     }
 
-    renaming?.let { s -> RenameDialog(s) { renaming = null } }
+    renaming?.let { s -> EditSpeakerDialog(s, state.speakers) { renaming = null } }
     if (showSettings) SettingsDialog { showSettings = false }
 }
 
@@ -242,16 +242,66 @@ private fun SpeakerRow(s: SpeakerShare, active: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RenameDialog(s: SpeakerShare, onDismiss: () -> Unit) {
+private fun EditSpeakerDialog(s: SpeakerShare, all: List<SpeakerShare>, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(s.name) }
+    var mergeOpen by remember { mutableStateOf(false) }
+    val others = all.filter { it.id != s.id }
+    val close = { SamplePlayer.stop(); onDismiss() }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Person umbenennen") },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true) },
-        confirmButton = {
-            TextButton(onClick = { Session.rename(s.id, text); onDismiss() }) { Text("OK") }
+        onDismissRequest = close,
+        title = { Text("Person bearbeiten") },
+        text = {
+            Column {
+                OutlinedButton(
+                    onClick = { Session.sampleOf(s.id)?.let(SamplePlayer::play) },
+                    enabled = s.hasSample,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (s.hasSample) "▶  Hörprobe anhören" else "Noch keine Hörprobe") }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    text, { text = it }, singleLine = true,
+                    label = { Text("Name") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (others.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = { mergeOpen = !mergeOpen }) {
+                        Text(if (mergeOpen) "Zusammenlegen ▲" else "Ist dieselbe Person wie … ▼")
+                    }
+                    if (mergeOpen) {
+                        Text(
+                            "„${s.name}“ wird der gewählten Person zugeschlagen, " +
+                                "die Redezeit wird addiert.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        others.forEach { o ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    // Eingetippten Namen nicht verlieren
+                                    if (text != s.name) Session.rename(s.id, text)
+                                    Session.merge(intoId = o.id, fromId = s.id)
+                                    close()
+                                }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(colorFor(o.id)))
+                                Spacer(Modifier.width(8.dp))
+                                Text(o.name, modifier = Modifier.weight(1f))
+                                if (o.hasSample) {
+                                    TextButton(onClick = {
+                                        Session.sampleOf(o.id)?.let(SamplePlayer::play)
+                                    }) { Text("▶") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+        confirmButton = {
+            TextButton(onClick = { Session.rename(s.id, text); close() }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Abbrechen") } },
     )
 }
 
