@@ -1,4 +1,4 @@
-# Gesprächsanteil – Android-App
+# Part-Icipation – Android-App (Gesprächsanteil)
 
 Hört bei einem Gespräch zu, erkennt, **wer** gerade spricht, und zeigt den
 **Redeanteil jeder Person in Prozent** an. Alles läuft offline auf dem Gerät;
