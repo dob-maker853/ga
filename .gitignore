@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+# werden beim Build automatisch heruntergeladen
+app/libs/*.aar
+app/src/main/assets/*.onnx
