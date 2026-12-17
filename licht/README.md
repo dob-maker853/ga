@@ -7,9 +7,9 @@ benötigt, abgesehen von einem einmaligen Schritt, um die Schlüssel der Lampen 
 
 ## Was die App (nicht) tut
 
-* Sie spricht nur mit Adressen im eigenen WLAN: TCP-Port 6668 zur Lampe, UDP 6666/6667/7000
-  für die Gerätesuche. Der Code enthält keine Server-Adresse, keine Analyse- oder
-  Werbebibliothek und kein Konto.
+* Sie spricht im Betrieb nur mit Adressen im eigenen WLAN: TCP-Port 6668 zur Lampe, UDP 6666/6667/7000
+  für die Gerätesuche. Einzige Ausnahme ist der einmalige, ausdrücklich gestartete Abruf der Schlüssel
+  (siehe unten). Keine Analyse- oder Werbebibliothek, kein Konto.
 * Berechtigungen: Netzwerk, WLAN-Status und Multicast-Empfang. Keine Standort-,
   Kontakt- oder Kameraberechtigung.
 * Die Local Keys liegen im app-privaten Speicher. Android-Backups sind abgeschaltet
@@ -17,30 +17,39 @@ benötigt, abgesehen von einem einmaligen Schritt, um die Schlüssel der Lampen 
 
 ## Einrichtung
 
-### 1. Local Keys einmalig besorgen
+### 1. Local Keys einmalig abholen (in der App, ohne PC)
 
-Jede Lampe verschlüsselt ihre Befehle mit einem eigenen 16-stelligen *Local Key*. Den
-vergibt die Tuya-Cloud beim Koppeln. Man muss ihn deshalb **einmal** dort abholen.
-Am einfachsten geht das mit dem quelloffenen Python-Werkzeug
-[tinytuya](https://github.com/jasonacox/tinytuya):
+Deine Lampen haben ihre Schlüssel schon seit dem Einrichten in der Tuya-App. Die Tuya-Cloud kennt sie,
+zeigt sie aber nirgends an. Die App holt sie **einmalig** über die offizielle Entwickler-Schnittstelle ab.
+Die Lampen werden dabei weder verändert noch neu gekoppelt.
 
-1. Auf <https://iot.tuya.com> ein kostenloses Entwicklerkonto anlegen und ein Cloud-Projekt
-   erstellen (Rechenzentrum „Central Europe“).
-2. Unter *Devices → Link App Account* das Konto der Tuya-/Smart-Life-App per QR-Code verknüpfen.
-3. Am PC: `pip install tinytuya`, dann `python -m tinytuya wizard`. Den Fragen folgen
-   (API-Key und Secret stehen in der Projektübersicht). Das Ergebnis ist eine `devices.json`
-   mit Name, ID, Local Key und meist auch IP und Protokollversion jeder Lampe.
+In der App: **„Lampen einrichten“** (bzw. ⋮ → *Schlüssel aus Tuya-Cloud holen*). Die App führt durch
+vier Schritte:
 
-Die genaue, aktuelle Anleitung steht in der tinytuya-README (Abschnitt *Setup Wizard*).
+1. Auf <https://iot.tuya.com> ein kostenloses Entwicklerkonto anlegen.
+2. Ein Cloud-Projekt erstellen (Data Center „Central Europe“). Unter *Service API* müssen
+   „IoT Core“ und „Authorization“ abonniert sein.
+3. *Devices → Link Tuya App Account → Add App Account* und den QR-Code mit der Tuya-/Smart-Life-App
+   scannen (Reiter „Ich“ → Scan-Symbol oben rechts). Dafür muss der QR-Code auf einem **zweiten Bildschirm**
+   stehen (PC, Tablet, zweites Handy). Mit nur einem Gerät: Bildschirmfoto machen und prüfen, ob der Scanner
+   der Tuya-App Bilder aus der Galerie laden kann. Das bieten nicht alle Versionen.
+4. *Access ID* und *Access Secret* aus der Projektübersicht in die App kopieren und **„Lampen abrufen“**
+   tippen. Die App findet die Lampen danach selbst im WLAN.
 
-### 2. In die App übernehmen
+Die Anleitung folgt der tinytuya-README (Abschnitt *Setup Wizard*). Tuya ändert seine Oberfläche gelegentlich,
+die Bezeichnungen können deshalb leicht abweichen. Die tinytuya-README wird bei solchen Änderungen meist rasch angepasst.
 
-`devices.json` aufs Handy kopieren, dann in der App **⋮ → devices.json importieren**.
-Lampen werden übernommen, andere Gerätearten wie Steckdosen übersprungen.
-Danach sucht die App die Lampen automatisch im WLAN (Lupe oben) und ergänzt IP-Adresse
-und Protokollversion.
+**Datenschutz:** Das ist die einzige Stelle, an der die App einen Server im Internet anspricht, und nur
+auf Knopfdruck. Sie stellt zwei lesende Anfragen: Zugangstoken holen und Geräteliste lesen. Access ID und
+Secret werden nicht gespeichert. Das Secret verlässt das Handy nicht, es dient nur zum Signieren der Anfragen.
+Danach kann das Cloud-Projekt gelöscht werden. Laut tinytuya ist der kostenlose Zugang („IoT Core“) ein
+Testzeitraum von einem Monat. Wird er später noch einmal gebraucht (Lampe neu gekoppelt), lässt er sich verlängern.
 
-Alternativ lassen sich Lampen über **+** von Hand eintragen.
+### 2. Alternativen
+
+* **devices.json:** am PC `pip install tinytuya` und `python -m tinytuya wizard` ausführen, die Datei
+  aufs Handy kopieren und über **⋮ → devices.json importieren** laden.
+* **Von Hand:** **+** antippen und Geräte-ID und Local Key eintragen.
 
 ### 3. Optional: Cloud-Zugang der Lampen kappen
 
@@ -102,6 +111,7 @@ tuya/   reine Kotlin-Bibliothek (ohne Android) – lokales Tuya-Protokoll
         TuyaClient   TCP-Verbindung, Sitzungsschlüssel (3.4/3.5), Status lesen/setzen
         Bulb         Datenpunkte der Lampen (Typ A/B/C), Farb-/Kelvin-Umrechnung
         Discovery    UDP-Broadcasts der Geräte, Import von devices.json
+        TuyaCloudImport  einmaliger Abruf der Local Keys (Tuya-OpenAPI, signiert wie tinytuya)
         ResilientConnection  Selbstheilung: tote Verbindung, neue IP, neue Version, Schlüsselprüfung
 licht/  Android-App (Jetpack Compose)
 ```

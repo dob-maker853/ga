@@ -72,6 +72,7 @@ fun App(vm: LightsViewModel = viewModel()) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var edit by remember { mutableStateOf<EditRequest?>(null) }
     var showLog by rememberSaveable { mutableStateOf(false) }
+    var showCloud by rememberSaveable { mutableStateOf(false) }
     val open = lamps.firstOrNull { it.id == openId }
 
     // Selbstheilung im Hintergrund, solange die App sichtbar ist
@@ -80,14 +81,17 @@ fun App(vm: LightsViewModel = viewModel()) {
         onStopOrDispose { vm.stopWatching() }
     }
 
-    if (showLog) {
+    if (showCloud) {
+        BackHandler { showCloud = false }
+        CloudImportScreen(vm, onBack = { showCloud = false })
+    } else if (showLog) {
         BackHandler { showLog = false }
         LogScreen(vm.log, onBack = { showLog = false })
     } else if (open != null) {
         BackHandler { openId = null }
         DetailScreen(open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) })
     } else {
-        ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true })
+        ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true }, onCloud = { showCloud = true })
     }
 
     edit?.let { req ->
@@ -111,6 +115,7 @@ private fun ListScreen(
     onOpen: (Lamp) -> Unit,
     onEdit: (EditRequest) -> Unit,
     onLog: () -> Unit,
+    onCloud: () -> Unit,
 ) {
     val unknown by vm.unknown.collectAsStateWithLifecycle()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
@@ -138,6 +143,7 @@ private fun ListScreen(
                     }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menü") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Schlüssel aus Tuya-Cloud holen") }, onClick = { menu = false; onCloud() })
                         DropdownMenuItem(text = { Text("devices.json importieren") }, onClick = {
                             menu = false
                             importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
@@ -165,7 +171,7 @@ private fun ListScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (lamps.isEmpty()) {
-                item { EmptyHint(onHelp = { help = true }) }
+                item { EmptyHint(onCloud = onCloud, onHelp = { help = true }) }
             } else {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -193,16 +199,17 @@ private fun ListScreen(
 }
 
 @Composable
-private fun EmptyHint(onHelp: () -> Unit) {
+private fun EmptyHint(onCloud: () -> Unit, onHelp: () -> Unit) {
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Noch keine Lampen eingerichtet", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Diese App spricht direkt im WLAN mit deinen Lampen – ohne Tuya-Cloud. Dafür braucht sie " +
-                    "pro Lampe die Geräte-ID und den „Local Key“. Am einfachsten: einmalig mit tinytuya eine " +
-                    "devices.json erzeugen und hier über ⋮ → „devices.json importieren“ laden.",
+                "Diese App spricht direkt im WLAN mit deinen Lampen – ohne Tuya-Cloud. Dafür braucht sie einmalig " +
+                    "den „Local Key“ jeder Lampe. Den haben deine Lampen schon; die App kann ihn in wenigen Schritten " +
+                    "aus der Tuya-Cloud abholen – ohne PC, ohne die Lampen neu zu koppeln.",
             )
-            TextButton(onClick = onHelp) { Text("Wie komme ich an den Local Key?") }
+            Button(onClick = onCloud) { Text("Lampen einrichten") }
+            TextButton(onClick = onHelp) { Text("Andere Wege (devices.json, manuell)") }
         }
     }
 }
@@ -534,9 +541,10 @@ private fun HelpDialog(onDismiss: () -> Unit) {
                     "Jede Lampe verschlüsselt ihre Befehle mit einem eigenen „Local Key“. Den kennt nur die Tuya-Cloud – " +
                         "man muss ihn also einmalig von dort abholen. Danach braucht diese App die Cloud nie wieder.",
                 )
-                Text("1. Auf iot.tuya.com ein kostenloses Entwicklerkonto anlegen, ein Cloud-Projekt (Region Mitteleuropa) erstellen und das Konto der Tuya-/Smart-Life-App per QR-Code verknüpfen.")
-                Text("2. Am PC: pip install tinytuya, dann python -m tinytuya wizard – das erzeugt devices.json mit ID, Local Key und Version jeder Lampe.")
-                Text("3. devices.json aufs Handy kopieren und hier über ⋮ → „devices.json importieren“ laden.")
+                Text("Einfachster Weg: ⋮ → „Schlüssel aus Tuya-Cloud holen“ – die App führt Schritt für Schritt durch.")
+                Text("Alternativ am PC: pip install tinytuya, dann python -m tinytuya wizard – die erzeugte devices.json " +
+                    "über ⋮ → „devices.json importieren“ laden.")
+                Text("Oder von Hand: + antippen und Geräte-ID und Local Key eintragen.")
                 Text(
                     "Wichtig: Wird eine Lampe in der Tuya-App neu gekoppelt, ändert sich ihr Local Key. " +
                         "Danach kannst du die Tuya-App deinstallieren und den Lampen im Router den Internetzugang sperren.",

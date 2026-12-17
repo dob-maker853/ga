@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.lichtlokal.tuya.DeviceImport
 import de.lichtlokal.tuya.DiscoveredDevice
+import de.lichtlokal.tuya.ImportedDevice
+import de.lichtlokal.tuya.TuyaCloudImport
+import de.lichtlokal.tuya.TuyaRegion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -179,26 +182,65 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
                     _message.value = "Keine Geräte mit ID und Local Key in der Datei gefunden"
                     return@launch
                 }
-                // Lampen zuerst; andere Kategorien (Steckdosen usw.) werden übersprungen, wenn eine Kategorie angegeben ist
-                val lights = imported.filter { it.category == null || it.category in LIGHT_CATEGORIES }
-                lights.forEach { d ->
-                    val existing = _lamps.value.firstOrNull { it.id == d.id }
-                    save(
-                        (existing ?: Lamp(d.id, d.name, d.localKey)).copy(
-                            name = d.name, localKey = d.localKey,
-                            ip = d.ip ?: existing?.ip ?: "",
-                            version = d.version ?: existing?.version ?: "3.3",
-                        ),
-                        previousId = null,
-                    )
-                }
-                val skipped = imported.size - lights.size
-                _message.value = "${lights.size} Lampe(n) importiert" +
-                    (if (skipped > 0) ", $skipped andere Geräte übersprungen" else "")
-                scan(quiet = true)
+                _message.value = adopt(imported)
             } catch (e: Exception) {
                 _message.value = "Import fehlgeschlagen: ${e.message}"
             }
+        }
+    }
+
+    private val _cloudBusy = MutableStateFlow(false)
+    val cloudBusy: StateFlow<Boolean> = _cloudBusy
+
+    /**
+     * Holt die Local Keys einmalig über die Tuya-Entwickler-Schnittstelle. Das ist die einzige Stelle
+     * der App, die einen Server im Internet anspricht – und nur, wenn der Nutzer es ausdrücklich startet.
+     * Zugangsdaten werden nicht gespeichert.
+     */
+    fun importFromCloud(accessId: String, accessSecret: String, region: TuyaRegion, onSuccess: () -> Unit) {
+        if (_cloudBusy.value) return
+        viewModelScope.launch {
+            _cloudBusy.value = true
+            _message.value = null
+            try {
+                val devices = withContext(Dispatchers.IO) { TuyaCloudImport(accessId, accessSecret, region).fetchDevices() }
+                if (devices.isEmpty()) {
+                    _message.value = "Die Tuya-Cloud meldet keine Geräte – ist das App-Konto mit dem Cloud-Projekt verknüpft?"
+                } else {
+                    _message.value = adopt(devices)
+                    onSuccess()
+                }
+            } catch (e: Exception) {
+                _message.value = e.message ?: "Abruf fehlgeschlagen"
+            } finally {
+                _cloudBusy.value = false
+            }
+        }
+    }
+
+    /** Übernimmt Lampen; bei bereits eingerichteten werden nur Schlüssel (und ggf. Adresse) erneuert, der Name bleibt. */
+    private fun adopt(imported: List<ImportedDevice>): String {
+        // andere Kategorien (Steckdosen usw.) werden übersprungen, wenn eine Kategorie angegeben ist
+        val lights = imported.filter { it.category == null || it.category in LIGHT_CATEGORIES }
+        var added = 0; var renewed = 0
+        lights.forEach { d ->
+            val existing = _lamps.value.firstOrNull { it.id == d.id }
+            if (existing == null) added++ else if (existing.localKey != d.localKey) renewed++
+            save(
+                (existing ?: Lamp(d.id, d.name, d.localKey)).copy(
+                    localKey = d.localKey,
+                    ip = d.ip ?: existing?.ip ?: "",
+                    version = d.version ?: existing?.version ?: "3.3",
+                ),
+                previousId = null,
+            )
+        }
+        scan(quiet = true)
+        val skipped = imported.size - lights.size
+        return buildString {
+            append("$added Lampe(n) neu")
+            if (renewed > 0) append(", $renewed Schlüssel erneuert")
+            if (skipped > 0) append(", $skipped andere Geräte übersprungen")
         }
     }
 
