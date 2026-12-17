@@ -563,7 +563,7 @@ private fun EditDialog(
                 )
                 Text("Protokollversion", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("3.3", "3.4", "3.5").forEach { v ->
+                    listOf("3.1", "3.3", "3.4", "3.5").forEach { v ->
                         FilterChip(selected = version == v, onClick = { version = v }, label = { Text(v) })
                     }
                 }

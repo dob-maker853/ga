@@ -18,6 +18,8 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 
 enum class ProtocolVersion(val text: String) {
+    /** Ältestes noch verbreitetes Protokoll (ältere Lampen): Abfragen unverschlüsselt, Befehle verschlüsselt + MD5 */
+    V31("3.1"),
     V33("3.3"), V34("3.4"), V35("3.5");
 
     /** "3.x" + 12 Nullbytes – steht vor Steuerbefehlen bzw. Statusmeldungen. */
@@ -75,7 +77,7 @@ class TuyaClient(
             s.soTimeout = timeoutMs
             socket = s; input = s.getInputStream(); output = s.getOutputStream()
             seq = 1; key = realKey; pending = ByteArray(0)
-            if (version != ProtocolVersion.V33) negotiateSessionKey()
+            if (version == ProtocolVersion.V34 || version == ProtocolVersion.V35) negotiateSessionKey()
         } catch (e: Exception) {
             close()
             throw e
@@ -108,6 +110,12 @@ class TuyaClient(
                 send(c2, p2)
                 continue
             }
+            // Identität über die Geräte-ID in der Antwort sichern – wichtig vor allem bei 3.1, wo Abfragen
+            // ohne Schlüssel beantwortet werden und mehrere alte Lampen sonst verwechselt werden könnten.
+            val respondingId = (json?.get("devId") as? JsonPrimitive)?.content
+            if (respondingId != null && respondingId != deviceId) {
+                throw TuyaProtocolException("Unter $host antwortet ein anderes Gerät (ID $respondingId)")
+            }
             val dps = json?.let(::extractDps)
             if (dps != null) {
                 result.putAll(dps)
@@ -126,7 +134,7 @@ class TuyaClient(
         val t = System.currentTimeMillis() / 1000
         val dpsObj = JsonObject(dps)
         val (cmd, json) = when (version) {
-            ProtocolVersion.V33 -> Cmd.CONTROL to buildJsonObject {
+            ProtocolVersion.V31, ProtocolVersion.V33 -> Cmd.CONTROL to buildJsonObject {
                 put("devId", deviceId); put("uid", deviceId); put("t", t.toString()); put("dps", dpsObj)
             }
             else -> Cmd.CONTROL_NEW to buildJsonObject {
@@ -170,7 +178,7 @@ class TuyaClient(
     private fun queryPayload(): Pair<Int, ByteArray> {
         val t = (System.currentTimeMillis() / 1000).toString()
         return when {
-            version != ProtocolVersion.V33 -> Cmd.DP_QUERY_NEW to "{}".toByteArray()
+            version == ProtocolVersion.V34 || version == ProtocolVersion.V35 -> Cmd.DP_QUERY_NEW to "{}".toByteArray()
             device22 -> Cmd.CONTROL_NEW to buildJsonObject {
                 put("devId", deviceId); put("uid", deviceId); put("t", t)
                 put("dps", JsonObject(DEVICE22_DPS.associateWith { JsonNull }))
@@ -224,6 +232,8 @@ class TuyaClient(
     private fun send(cmd: Int, payload: ByteArray) {
         val withHeader = cmd !in NO_HEADER_CMDS
         val frame = when (version) {
+            // 3.1: nur Befehle werden verschlüsselt (Base64 + MD5-Kennung), Abfragen gehen im Klartext
+            ProtocolVersion.V31 -> TuyaFrame.pack55AA(seq, cmd, if (cmd == Cmd.CONTROL) encode31(payload) else payload)
             ProtocolVersion.V33 -> {
                 val enc = TuyaCrypto.ecbEncrypt(key, payload)
                 TuyaFrame.pack55AA(seq, cmd, if (withHeader) version.header + enc else enc)
@@ -258,7 +268,7 @@ class TuyaClient(
         val total = TuyaFrame.totalLength(data)
         data = readAtLeast(total, deadline)
         pending = data.copyOfRange(total, data.size)
-        val msg = TuyaFrame.unpack(data.copyOfRange(0, total), if (version == ProtocolVersion.V33) null else key)
+        val msg = TuyaFrame.unpack(data.copyOfRange(0, total), if (version == ProtocolVersion.V31 || version == ProtocolVersion.V33) null else key)
         if (!msg.checksumOk) throw KeyMismatchException("Prüfsumme der Antwort falsch – Local Key falsch?")
         return msg
     }
@@ -294,6 +304,14 @@ class TuyaClient(
         var p = msg.payload
         if (p.isEmpty()) return null
         when (version) {
+            ProtocolVersion.V31 -> if (p.size > 19 && p[0] == '3'.code.toByte() && p[1] == '.'.code.toByte()) {
+                // "3.1" + 16 Zeichen MD5-Kennung + Base64(AES-ECB)
+                p = try {
+                    TuyaCrypto.ecbDecrypt(key, java.util.Base64.getDecoder().decode(p.copyOfRange(19, p.size)))
+                } catch (e: IllegalArgumentException) {
+                    throw KeyMismatchException("Antwort lässt sich nicht entschlüsseln – Local Key falsch?", e)
+                }
+            }
             ProtocolVersion.V33 -> {
                 if (startsWithVersion(p)) p = p.copyOfRange(15, p.size)
                 if (p.isNotEmpty() && p[0] != '{'.code.toByte()) p = decryptOrMismatch(p)
@@ -309,6 +327,15 @@ class TuyaClient(
         if ("data unvalid" in text) throw DataUnvalid()
         if (text.isBlank()) return null
         return runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+    }
+
+    /** Befehl im Format 3.1: "3.1" + MD5(data=…||lpv=3.1||key)[8:24] + Base64(AES-ECB(payload)) */
+    private fun encode31(payload: ByteArray): ByteArray {
+        val b64 = java.util.Base64.getEncoder().encode(TuyaCrypto.ecbEncrypt(key, payload))
+        val md5 = java.security.MessageDigest.getInstance("MD5")
+            .digest("data=".toByteArray() + b64 + "||lpv=3.1||".toByteArray() + key)
+            .joinToString("") { "%02x".format(it) }.substring(8, 24)
+        return "3.1".toByteArray() + md5.toByteArray() + b64
     }
 
     private fun decryptOrMismatch(p: ByteArray): ByteArray = try {

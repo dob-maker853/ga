@@ -40,13 +40,14 @@ object ForceScan {
 
     /**
      * Probiert die Lampe ([deviceId], [localKey]) an den Zielen durch. Reihenfolge der Versionen:
-     * 3.4 und 3.5 zuerst – bei falschem Schlüssel scheitern sie schnell; 3.3 schweigt dagegen bis zum Timeout.
+     * 3.4 und 3.5 zuerst – bei falschem Schlüssel scheitern sie schnell; 3.3 schweigt dagegen bis zum Timeout,
+     * und 3.1 (ältere Lampen) zuletzt.
      */
     fun identify(
         deviceId: String, localKey: String, targets: List<Target>, timeoutMs: Int = 2000,
     ): Pair<Target, ProtocolVersion>? {
         for (t in targets) {
-            for (v in listOf(ProtocolVersion.V34, ProtocolVersion.V35, ProtocolVersion.V33)) {
+            for (v in listOf(ProtocolVersion.V34, ProtocolVersion.V35, ProtocolVersion.V33, ProtocolVersion.V31)) {
                 val ok = runCatching {
                     TuyaClient(deviceId, localKey, t.host, v, t.port, timeoutMs).use { it.status() }
                 }.isSuccess

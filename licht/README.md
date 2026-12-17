@@ -119,8 +119,8 @@ tuya/   reine Kotlin-Bibliothek (ohne Android) – lokales Tuya-Protokoll
 licht/  Android-App (Jetpack Compose)
 ```
 
-Unterstützt werden die Protokollversionen **3.3, 3.4 und 3.5**, also praktisch alle Lampen
-der letzten Jahre. Das sehr alte Protokoll 3.1 fehlt.
+Unterstützt werden die Protokollversionen **3.1, 3.3, 3.4 und 3.5**. 3.1 nutzen ältere Lampen
+(oft erkennbar an 20-stelligen, mit Ziffern beginnenden Geräte-IDs).
 
 Die Protokolldetails folgen der Referenzimplementierung tinytuya. Die Tests (`./gradlew :tuya:test`)
 prüfen die Bibliothek gegen Testvektoren, die mit tinytuya 1.22.0 erzeugt wurden, und gegen eine

@@ -27,6 +27,9 @@ object Diagnosis {
             get() = when {
                 !portOpen -> "Unter $host antwortet kein Tuya-Gerät. Die IP-Adresse stimmt nicht, die Lampe ist " +
                     "ausgeschaltet oder sie ist in einem anderen Netz (z. B. Gastnetz)."
+                workingVersion == ProtocolVersion.V31 -> "Die Lampe antwortet unter $host mit dem älteren Protokoll 3.1. " +
+                    "Bei 3.1 prüft die Lampe den Local Key erst beim Schalten – reagiert sie danach nicht, " +
+                    "„Lampen abrufen“ wiederholen."
                 workingVersion != null -> "Die Lampe antwortet unter $host mit Protokoll ${workingVersion.text}."
                 belongsTo != null -> "Unter $host antwortet die Lampe „$belongsTo“, nicht diese. " +
                     "Die IP-Adresse ist vertauscht – bitte die richtige IP eintragen."

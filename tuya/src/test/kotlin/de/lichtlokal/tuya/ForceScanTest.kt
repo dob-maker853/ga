@@ -27,6 +27,17 @@ class ForceScanTest {
         }
     }
 
+    /** Zwei alte 3.1-Lampen antworten ohne Schlüssel – die richtige wird an ihrer Geräte-ID erkannt. */
+    @Test fun twoProtocol31LampsAreNotConfused() {
+        FakeDeviceTest.FakeBulb(ProtocolVersion.V31, keyA, deviceId = "arbeitszimmer").use { a ->
+            FakeDeviceTest.FakeBulb(ProtocolVersion.V31, keyB, deviceId = "schlafzimmer").use { b ->
+                val targets = listOf(a, b).map { ForceScan.Target("127.0.0.1", it.server.localPort) }
+                val (t, v) = ForceScan.identify("schlafzimmer", keyB, targets, timeoutMs = 800)!!
+                assertEquals(b.server.localPort, t.port); assertEquals(ProtocolVersion.V31, v)
+            }
+        }
+    }
+
     @Test fun subnetHosts() {
         val h = ForceScan.subnetHosts("192.168.178.48", 24)
         assertEquals(253, h.size)
