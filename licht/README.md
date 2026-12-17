@@ -26,8 +26,11 @@ Die Lampen werden dabei weder verändert noch neu gekoppelt.
 In der App: **„Lampen einrichten“** (bzw. ⋮ → *Schlüssel aus Tuya-Cloud holen*). Die App führt durch
 vier Schritte:
 
-1. Auf <https://iot.tuya.com> ein kostenloses Entwicklerkonto anlegen.
-2. Ein Cloud-Projekt erstellen (Data Center „Central Europe“). Unter *Service API* müssen
+1. Auf <https://platform.tuya.com> (früher iot.tuya.com) ein kostenloses Entwicklerkonto anlegen.
+   **Die Konsole funktioniert nur in der Desktop-Ansicht.** Im Handy-Browser leitet Tuya auf eine
+   mobile Werbeseite um. Also am PC öffnen oder in Chrome ⋮ → „Desktopwebsite“ ankreuzen und
+   <https://platform.tuya.com/cloud> aufrufen.
+2. *Cloud → Development → Create Cloud Project*: ein Cloud-Projekt erstellen (Data Center „Central Europe“). Unter *Service API* müssen
    „IoT Core“ und „Authorization“ abonniert sein.
 3. *Devices → Link Tuya App Account → Add App Account* und den QR-Code mit der Tuya-/Smart-Life-App
    scannen (Reiter „Ich“ → Scan-Symbol oben rechts). Dafür muss der QR-Code auf einem **zweiten Bildschirm**

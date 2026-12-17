@@ -56,11 +56,16 @@ fun CloudImportScreen(vm: LightsViewModel, onBack: () -> Unit) {
             )
 
             Step(1, "Entwicklerkonto anlegen") {
-                Text("Auf iot.tuya.com kostenlos registrieren. Bei der Frage nach dem Kontotyp „Skip this step…“ wählen.")
-                OutlinedButton(onClick = { uri.openUri("https://iot.tuya.com/") }) { Text("iot.tuya.com öffnen") }
+                Text("Auf platform.tuya.com (früher iot.tuya.com) kostenlos registrieren und anmelden. " +
+                    "Bei der Frage nach dem Kontotyp „Skip this step…“ wählen.")
+                Text("Wichtig: Die Entwickler-Konsole gibt es nur in der Desktop-Ansicht. Im Handy-Browser leitet Tuya " +
+                    "sonst auf eine Werbeseite („Product“, „App“, „Cloud Development“ …) um. Am besten am PC öffnen – " +
+                    "oder in Chrome über ⋮ → „Desktopwebsite“ ankreuzen.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { uri.openUri("https://platform.tuya.com/cloud") }) { Text("platform.tuya.com öffnen") }
             }
             Step(2, "Cloud-Projekt erstellen") {
-                Text("Links „Cloud“ → „Create Cloud Project“. Als Data Center „Central Europe“ wählen. " +
+                Text("Links in der Seitenleiste „Cloud“ → „Development“ → „Create Cloud Project“. Als Data Center „Central Europe“ wählen. " +
                     "Den anschließenden Konfigurations-Assistenten überspringen.")
                 Text("Unter „Service API“ müssen „IoT Core“ und „Authorization“ abonniert sein " +
                     "(„Go to Authorize“ → abonnieren; Pop-up-Blocker ausschalten).", style = MaterialTheme.typography.bodySmall)
