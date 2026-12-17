@@ -38,7 +38,17 @@ class DeviceUnreachableException(
     /** true: Die Lampe meldet sich im WLAN (hat also Strom), nimmt aber keine Verbindung an. */
     val lampSeen: Boolean = false,
 ) :
-    java.io.IOException("$host nicht erreichbar: ${cause.message ?: cause.javaClass.simpleName}", cause)
+    java.io.IOException("$host nicht erreichbar: ${cause.message ?: cause.javaClass.simpleName}", cause) {
+    /**
+     * Verbindung wurde *abgelehnt* (ECONNREFUSED): Unter der Adresse läuft ein Gerät – eine stromlose Lampe
+     * würde gar nicht antworten (Zeitüberschreitung bzw. „no route to host“).
+     */
+    val hostAlive: Boolean
+        get() = generateSequence(cause) { it.cause }.any { c ->
+            val m = c.message.orEmpty()
+            "ECONNREFUSED" in m || "Connection refused" in m || "connection refused" in m
+        }
+}
 
 /**
  * Rahmenformate:

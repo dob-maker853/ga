@@ -31,6 +31,10 @@ class FakeDeviceTest {
         @Volatile private var current: java.net.Socket? = null
         /** So viele der nächsten Verbindungen werden sofort hart zurückgesetzt (TCP RST), wie es echte Lampen tun. */
         @Volatile var resetNext = 0
+        /** Unverständliche Anfragen mit einer leeren Bestätigung beantworten (statt die Verbindung zu schließen). */
+        @Volatile var ackGarbage = false
+        /** Vor der Antwort auf eine Statusabfrage eine unaufgeforderte, unvollständige Statusmeldung senden. */
+        @Volatile var partialPushBeforeReply = false
 
         private fun serve() {
             while (!server.isClosed) runCatching {
@@ -75,40 +79,50 @@ class FakeDeviceTest {
                 val rest = ByteArray(total - head.size); inp.readFully(rest)
                 val msg = TuyaFrame.unpack(head + rest, if (version == ProtocolVersion.V31 || version == ProtocolVersion.V33) null else key, hasRetcode = false)
                 check(msg.checksumOk)
-                var p = msg.payload
-                // Versionskopf tragen nur Steuerbefehle, nie die (zufälligen) Daten der Schlüsselaushandlung
-                val hasHeader = msg.cmd == Cmd.CONTROL || msg.cmd == Cmd.CONTROL_NEW
-                when (version) {
-                    ProtocolVersion.V31 -> if (hasHeader) {
-                        p = TuyaCrypto.ecbDecrypt(key, java.util.Base64.getDecoder().decode(p.copyOfRange(19, p.size)))
-                    } else {
-                        // wie eine echte 3.1-Lampe: verschlüsselte (3.3-)Abfragen versteht sie nicht
-                        check(p.firstOrNull() == '{'.code.toByte())
+                try {
+                    var p = msg.payload
+                    // Versionskopf tragen nur Steuerbefehle, nie die (zufälligen) Daten der Schlüsselaushandlung
+                    val hasHeader = msg.cmd == Cmd.CONTROL || msg.cmd == Cmd.CONTROL_NEW
+                    when (version) {
+                        ProtocolVersion.V31 -> if (hasHeader) {
+                            p = TuyaCrypto.ecbDecrypt(key, java.util.Base64.getDecoder().decode(p.copyOfRange(19, p.size)))
+                        } else {
+                            // wie eine echte 3.1-Lampe: verschlüsselte (3.3-)Abfragen versteht sie nicht
+                            check(p.firstOrNull() == '{'.code.toByte())
+                        }
+                        ProtocolVersion.V33 -> { if (hasHeader) p = p.copyOfRange(15, p.size); p = TuyaCrypto.ecbDecrypt(key, p) }
+                        ProtocolVersion.V34 -> { p = TuyaCrypto.ecbDecrypt(key, p); if (hasHeader) p = p.copyOfRange(15, p.size) }
+                        ProtocolVersion.V35 -> if (hasHeader) p = p.copyOfRange(15, p.size)
                     }
-                    ProtocolVersion.V33 -> { if (hasHeader) p = p.copyOfRange(15, p.size); p = TuyaCrypto.ecbDecrypt(key, p) }
-                    ProtocolVersion.V34 -> { p = TuyaCrypto.ecbDecrypt(key, p); if (hasHeader) p = p.copyOfRange(15, p.size) }
-                    ProtocolVersion.V35 -> if (hasHeader) p = p.copyOfRange(15, p.size)
-                }
-                when (msg.cmd) {
-                    Cmd.SESS_KEY_NEG_START -> { localNonce = p; reply(Cmd.SESS_KEY_NEG_RESP, remoteNonce + TuyaCrypto.hmacSha256(realKey, p)) }
-                    Cmd.SESS_KEY_NEG_FINISH -> {
-                        check(p.contentEquals(TuyaCrypto.hmacSha256(realKey, remoteNonce)))
-                        val x = ByteArray(16) { (localNonce[it].toInt() xor remoteNonce[it].toInt()).toByte() }
-                        key = if (version == ProtocolVersion.V34) TuyaCrypto.ecbEncrypt(realKey, x, pad = false)
-                        else TuyaCrypto.gcmEncrypt(realKey, localNonce.copyOfRange(0, 12), null, x).copyOfRange(0, 16)
+                    when (msg.cmd) {
+                        Cmd.SESS_KEY_NEG_START -> { localNonce = p; reply(Cmd.SESS_KEY_NEG_RESP, remoteNonce + TuyaCrypto.hmacSha256(realKey, p)) }
+                        Cmd.SESS_KEY_NEG_FINISH -> {
+                            check(p.contentEquals(TuyaCrypto.hmacSha256(realKey, remoteNonce)))
+                            val x = ByteArray(16) { (localNonce[it].toInt() xor remoteNonce[it].toInt()).toByte() }
+                            key = if (version == ProtocolVersion.V34) TuyaCrypto.ecbEncrypt(realKey, x, pad = false)
+                            else TuyaCrypto.gcmEncrypt(realKey, localNonce.copyOfRange(0, 12), null, x).copyOfRange(0, 16)
+                        }
+                        Cmd.DP_QUERY, Cmd.DP_QUERY_NEW -> {
+                            if (partialPushBeforeReply) {
+                                val partial = buildJsonObject { put("dps", buildJsonObject { put("20", JsonPrimitive(true)) }) }
+                                reply(Cmd.STATUS, partial.toString().toByteArray(), withHeader = true)
+                            }
+                            reply(msg.cmd, buildJsonObject { put("devId", deviceId); put("dps", JsonObject(dps)) }.toString().toByteArray())
+                        }
+                        Cmd.CONTROL, Cmd.CONTROL_NEW -> {
+                            val o = Json.parseToJsonElement(p.decodeToString()).jsonObject
+                            val set = TuyaClient.extractDps(o)!!
+                            dps.putAll(set)
+                            val old = version == ProtocolVersion.V31 || version == ProtocolVersion.V33
+                            reply(msg.cmd, ByteArray(0).let { if (old) it else "{}".toByteArray() })
+                            val upd = if (old) buildJsonObject { put("dps", set) }
+                            else buildJsonObject { put("protocol", 4); put("data", buildJsonObject { put("dps", set) }) }
+                            reply(Cmd.STATUS, upd.toString().toByteArray(), withHeader = true)
+                        }
                     }
-                    Cmd.DP_QUERY, Cmd.DP_QUERY_NEW ->
-                        reply(msg.cmd, buildJsonObject { put("devId", deviceId); put("dps", JsonObject(dps)) }.toString().toByteArray())
-                    Cmd.CONTROL, Cmd.CONTROL_NEW -> {
-                        val o = Json.parseToJsonElement(p.decodeToString()).jsonObject
-                        val set = TuyaClient.extractDps(o)!!
-                        dps.putAll(set)
-                        val old = version == ProtocolVersion.V31 || version == ProtocolVersion.V33
-                        reply(msg.cmd, ByteArray(0).let { if (old) it else "{}".toByteArray() })
-                        val upd = if (old) buildJsonObject { put("dps", set) }
-                        else buildJsonObject { put("protocol", 4); put("data", buildJsonObject { put("dps", set) }) }
-                        reply(Cmd.STATUS, upd.toString().toByteArray(), withHeader = true)
-                    }
+                } catch (e: Exception) {
+                    if (!ackGarbage) throw e
+                    reply(msg.cmd, ByteArray(0)) // „Fehler-Bestätigung“ ohne Inhalt
                 }
             }
         }
@@ -151,6 +165,17 @@ class FakeDeviceTest {
                 Thread.sleep(50) // Statusmeldung der Lampe trifft ein, bevor der nächste Befehl kommt
             }
             assertEquals(JsonPrimitive(false), c.status()["20"])
+        }
+    }
+
+    /** Eine unvollständige Statusmeldung vor der eigentlichen Antwort darf nicht als vollständiger Status gelten. */
+    @Test fun partialPushIsNotMistakenForFullStatus() {
+        FakeBulb(ProtocolVersion.V33, localKey).use { bulb ->
+            bulb.partialPushBeforeReply = true
+            TuyaClient("bf00", localKey, "127.0.0.1", ProtocolVersion.V33, bulb.server.localPort, 2000).use { c ->
+                val st = c.status()
+                assertEquals(setOf("20", "21", "22", "23", "24"), st.keys)
+            }
         }
     }
 

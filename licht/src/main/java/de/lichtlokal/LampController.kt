@@ -42,8 +42,9 @@ data class LampUi(
 
 /** Kein Strom / nicht im WLAN – im Gegensatz zu echten Fehlern (Schlüssel, Protokoll, belegte Verbindung). */
 internal fun isOffline(e: Exception): Boolean =
-    (e is DeviceUnreachableException && !e.lampSeen) ||
-        (e is IllegalStateException && e.message?.contains("IP-Adresse unbekannt") == true)
+    // abgelehnte Verbindung (hostAlive) oder Lampe meldet sich (lampSeen) = Gerät läuft → echter Fehler;
+    // fehlende IP-Adresse ist ebenfalls kein „Aus“, sondern muss gesucht bzw. eingetragen werden
+    e is DeviceUnreachableException && !e.lampSeen && !e.hostAlive
 
 /**
  * Steuert eine Lampe. Befehle werden in einem „konfliierenden“ Kanal gesammelt: Beim Ziehen eines
@@ -105,9 +106,14 @@ class LampController(
         }
     }
 
+    /** Während einer Verbindungsprüfung keine eigenen Verbindungen aufbauen (Lampen erlauben oft nur eine). */
+    @Volatile var paused: Boolean = false
+
     /** @param silent ohne Ladeanzeige (Hintergrundabgleich) */
     fun refresh(silent: Boolean = false) {
+        if (paused) return
         scope.launch(Dispatchers.IO) {
+            if (paused) return@launch
             if (!silent) _ui.update { it.copy(loading = true) }
             try {
                 val dps = withClient { it.status() }
@@ -147,6 +153,10 @@ class LampController(
     }
 
     private fun runCommand(dps: Map<String, JsonElement>) {
+        if (paused) {
+            _ui.update { it.copy(error = "Verbindungsprüfung läuft – bitte kurz warten") }
+            return
+        }
         try {
             // Werte, die wir gerade selbst gesetzt haben, nicht durch Rückmeldungen überschreiben – die Lampe hat
             // den Befehl bestätigt; verspätete Statusmeldungen könnten noch den alten Wert enthalten.

@@ -57,11 +57,15 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Es darf immer nur eine Suche laufen (sie belegt die UDP-Ports). */
     private val scanMutex = Mutex()
-    @Volatile private var lastScan: Pair<Long, List<DiscoveredDevice>> = 0L to emptyList()
+    @Volatile private var lastScanTime = 0L
+    /** Wann sich welches Gerät zuletzt *tatsächlich* gemeldet hat – nur das zählt als „gerade gesehen“. */
+    private val lastSeen = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, DiscoveredDevice>>()
 
     private suspend fun runScan(untilId: String?): List<DiscoveredDevice> = scanMutex.withLock {
         val found = scanner.scan(if (untilId != null) 6000 else 7000, untilId)
-        lastScan = System.currentTimeMillis() to (found + lastScan.second.filter { o -> found.none { it.id == o.id } })
+        val now = System.currentTimeMillis()
+        found.forEach { lastSeen[it.id] = now to it }
+        lastScanTime = now
         found
     }
 
@@ -70,9 +74,13 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
      * wiederverwendet), sonst über die gründliche Suche.
      */
     private fun locateBlocking(id: String): DiscoveredDevice? = runBlocking {
-        val (time, cached) = lastScan
-        val viaBroadcast = if (System.currentTimeMillis() - time < 20_000) cached.firstOrNull { it.id == id }
-        else runScan(untilId = id).firstOrNull { it.id == id }
+        val now = System.currentTimeMillis()
+        val viaBroadcast = if (now - lastScanTime < 20_000) {
+            // nur Meldungen, die in den letzten 20 s wirklich eingegangen sind
+            lastSeen[id]?.takeIf { now - it.first < 20_000 }?.second
+        } else {
+            runScan(untilId = id).firstOrNull { it.id == id }
+        }
         viaBroadcast ?: forceLocate(id)
     }
 
@@ -90,26 +98,28 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         val lamp = _lamps.value.firstOrNull { it.id == id } ?: return@withContext null
         if (lamp.localKey.toByteArray().size != 16) return@withContext null
         val now = System.currentTimeMillis()
-        if (now - (lastForceAttempt[id] ?: 0L) < 60_000) return@withContext null
+        // Lampen mit bekannter Adresse sind meist nur ausgeschaltet – dann nur alle 10 min gründlich suchen.
+        val interval = if (lamp.ip.isBlank()) 60_000L else 600_000L
+        if (now - (lastForceAttempt[id] ?: 0L) < interval) return@withContext null
         lastForceAttempt[id] = now
         scanMutex.withLock {
             val (t, cachedHosts) = openHostsCache
             val open = if (now - t < 120_000 && cachedHosts.isNotEmpty()) cachedHosts
             else ForceScan.openHosts(scanner.subnetHosts().map { ForceScan.Target(it) })
                 .also { openHostsCache = System.currentTimeMillis() to it }
-            // Adressen, die schon anderen Lampen gehören, zuletzt probieren
-            val taken = _lamps.value.filter { it.id != id }.map { it.ip }.toSet()
-            val ordered = open.sortedBy { it.host in taken }
-            ForceScan.identify(lamp.id, lamp.localKey, ordered)?.let { (target, version) ->
+            // Adressen anderer Lampen nicht anfassen: Die Versuche mit fremdem Schlüssel würden deren
+            // einzige lokale Verbindung belegen und sie kurz stören.
+            val taken = _lamps.value.filter { it.id != id && it.ip.isNotBlank() }.map { it.ip }.toSet()
+            val candidates = open.filter { it.host !in taken }
+            ForceScan.identify(lamp.id, lamp.localKey, candidates)?.let { (target, version) ->
                 DiscoveredDevice(lamp.id, target.host, version.text, null)
             }
         }
     }
 
     /** Von der Selbstheilung gefundene neue IP/Version speichern, ohne die Verbindung anzufassen. */
-    @Synchronized
     private fun persistQuiet(lamp: Lamp) {
-        persist(_lamps.value.map { if (it.id == lamp.id) it.copy(ip = lamp.ip, version = lamp.version) else it })
+        mutateLamps { list -> list.map { if (it.id == lamp.id) it.copy(ip = lamp.ip, version = lamp.version) else it } }
     }
 
     // ------------------------------------------------------------ Wächter
@@ -158,10 +168,12 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(lamp: Lamp, previousId: String?) {
         if (previousId != null && previousId != lamp.id) remove(previousId)
-        val list = _lamps.value.toMutableList()
-        val i = list.indexOfFirst { it.id == lamp.id }
-        if (i >= 0) list[i] = lamp else list += lamp
-        persist(list)
+        mutateLamps { cur ->
+            val list = cur.toMutableList()
+            val i = list.indexOfFirst { it.id == lamp.id }
+            if (i >= 0) list[i] = lamp else list += lamp
+            list
+        }
         _unknown.update { u -> u.filterNot { it.id == lamp.id } }
         val c = controllers[lamp.id]
         if (c == null) controller(lamp).refresh() else c.update(lamp)
@@ -169,7 +181,7 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun remove(id: String) {
         controllers.remove(id)?.dispose()
-        persist(_lamps.value.filterNot { it.id == id })
+        mutateLamps { cur -> cur.filterNot { it.id == id } }
     }
 
     fun scan(quiet: Boolean = false) {
@@ -180,17 +192,17 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
                 val found = runScan(untilId = null)
                 val known = _lamps.value.associateBy { it.id }
                 var updated = 0
-                val list = _lamps.value.map { lamp ->
-                    val d = found.firstOrNull { it.id == lamp.id } ?: return@map lamp
-                    if (d.ip != lamp.ip || d.version != lamp.version) {
-                        updated++
-                        lamp.copy(ip = d.ip, version = d.version)
-                    } else lamp
+                val changed = mutableListOf<Lamp>()
+                mutateLamps { cur ->
+                    cur.map { lamp ->
+                        val d = found.firstOrNull { it.id == lamp.id } ?: return@map lamp
+                        if (d.ip != lamp.ip || d.version != lamp.version) {
+                            lamp.copy(ip = d.ip, version = d.version).also { changed += it }
+                        } else lamp
+                    }
                 }
-                if (updated > 0) {
-                    persist(list)
-                    list.forEach { controllers[it.id]?.update(it) }
-                }
+                updated = changed.size
+                changed.forEach { controllers[it.id]?.update(it) }
                 _unknown.value = found.filter { it.id !in known }
                 // Lampen ohne Adresse, die sich nicht gemeldet haben: gründlich suchen
                 val missing = _lamps.value.filter { l -> l.ip.isBlank() && found.none { it.id == l.id } }
@@ -318,25 +330,39 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Verbindungsprüfung für eine Lampe an ihrer eingetragenen IP-Adresse. */
     fun diagnose(lamp: Lamp, onResult: (Diagnosis.Result?) -> Unit) {
+        // Auf dem Hauptthread: diese Lampe für die Dauer der Prüfung pausieren (Wächter, Befehle), da
+        // die Lampe meist nur eine Verbindung erlaubt. Andere Lampen sind nicht betroffen.
+        val c = controller(lamp)
+        val others = _lamps.value.filter { it.id != lamp.id }.map { Diagnosis.Lamp(it.name, it.id, it.localKey) }
+        c.paused = true
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                if (lamp.ip.isBlank()) return@withContext null
-                // Alle offenen Verbindungen schließen: viele Lampen erlauben nur eine, und die Prüfung
-                // probiert an dieser Adresse auch die Schlüssel der anderen Lampen.
-                controllers.values.forEach { runCatching { it.closeConnection() } }
-                val others = _lamps.value.filter { it.id != lamp.id }.map { Diagnosis.Lamp(it.name, it.id, it.localKey) }
-                runCatching { Diagnosis.run(Diagnosis.Lamp(lamp.name, lamp.id, lamp.localKey), lamp.ip, others) }.getOrNull()
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    if (lamp.ip.isBlank()) return@withContext null
+                    runCatching { c.closeConnection() }
+                    runCatching { Diagnosis.run(Diagnosis.Lamp(lamp.name, lamp.id, lamp.localKey), lamp.ip, others) }.getOrNull()
+                }
+                onResult(result)
+            } finally {
+                c.paused = false
             }
-            onResult(result)
         }
     }
 
     fun clearMessage() { _message.value = null }
 
-    private fun persist(list: List<Lamp>) {
-        _lamps.value = list
-        store.save(list)
+    /**
+     * Ändert die Lampenliste atomar und speichert sie. Alle Änderungen laufen hierüber – auch die aus der
+     * Selbstheilung auf Hintergrund-Threads –, damit keine gleichzeitige Änderung verloren geht.
+     */
+    private fun mutateLamps(change: (List<Lamp>) -> List<Lamp>): List<Lamp> = synchronized(lampsLock) {
+        val new = change(_lamps.value)
+        _lamps.value = new
+        store.save(new)
+        new
     }
+
+    private val lampsLock = Any()
 
     override fun onCleared() {
         controllers.values.forEach { it.dispose() }

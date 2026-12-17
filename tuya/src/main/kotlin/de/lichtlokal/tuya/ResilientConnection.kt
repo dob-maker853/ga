@@ -70,7 +70,7 @@ class ResilientConnection(
         // 2. Frische Verbindung mit den gespeicherten Daten
         val ep = endpoint
         val first: Exception = if (ep == null) {
-            IllegalStateException("IP-Adresse unbekannt")
+            IllegalStateException("IP-Adresse unbekannt – Lupe antippen oder IP-Adresse von Hand eintragen")
         } else {
             try {
                 return succeed(attempt(ep, timeoutMs, block))
@@ -108,7 +108,7 @@ class ResilientConnection(
             val announced = Endpoint(found.ip, ProtocolVersion.parse(found.version) ?: old?.version ?: ProtocolVersion.V33)
             if (announced != old) {
                 try {
-                    val r = attempt(announced, timeoutMs, block)
+                    val r = attempt(announced, timeoutMs, verified(block))
                     adopt(old, announced)
                     return succeed(r)
                 } catch (e: Exception) {
@@ -128,7 +128,7 @@ class ResilientConnection(
             for (v in ProtocolVersion.entries.filter { it != cur.version }) {
                 val candidate = cur.copy(version = v)
                 try {
-                    val r = attempt(candidate, probeTimeoutMs, block)
+                    val r = attempt(candidate, probeTimeoutMs, verified(block))
                     adopt(old, candidate)
                     return succeed(r)
                 } catch (e: Exception) {
@@ -158,6 +158,15 @@ class ResilientConnection(
                 lampSeen = true,
             )
         }
+        if (found == null && last is DeviceUnreachableException && last.hostAlive) {
+            // Verbindung *abgelehnt*: Unter der Adresse läuft ein Gerät – keine stromlose Lampe.
+            throw DeviceUnreachableException(
+                last.host,
+                IOException("Unter der Adresse läuft ein Gerät, es lehnt die Verbindung aber ab – eine andere App ist " +
+                    "verbunden, oder die Lampe ist frisch gekoppelt und braucht einmal kurz Internetzugang"),
+                lampSeen = true,
+            )
+        }
         if (found == null && last is DeviceUnreachableException) {
             throw DeviceUnreachableException(
                 cur?.ip ?: "?",
@@ -177,6 +186,13 @@ class ResilientConnection(
         endpoint = new
         onEndpointChanged(new)
     }
+
+    /**
+     * Vor dem Übernehmen einer *neuen* Adresse oder Version erst per Statusabfrage nachweisen, dass sie stimmt.
+     * Ein Schaltbefehl allein ist kein Beweis: Manche Lampen beantworten auch falsch formatierte Befehle
+     * mit einer (Fehler-)Bestätigung – dann würde eine falsche Version gespeichert.
+     */
+    private fun <T> verified(block: (TuyaClient) -> T): (TuyaClient) -> T = { c -> c.status(); block(c) }
 
     private fun <T> attempt(ep: Endpoint, timeout: Int, block: (TuyaClient) -> T): T {
         val c = TuyaClient(deviceId, localKey, ep.ip, ep.version, port, timeout)
