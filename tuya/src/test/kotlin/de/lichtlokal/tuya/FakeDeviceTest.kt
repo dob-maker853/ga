@@ -29,9 +29,21 @@ class FakeDeviceTest {
         init { thread(isDaemon = true) { runCatching { serve() } } }
 
         @Volatile private var current: java.net.Socket? = null
+        /** So viele der nächsten Verbindungen werden sofort hart zurückgesetzt (TCP RST), wie es echte Lampen tun. */
+        @Volatile var resetNext = 0
 
         private fun serve() {
-            while (!server.isClosed) runCatching { server.accept().use { current = it; handle(it) } }
+            while (!server.isClosed) runCatching {
+                server.accept().use {
+                    if (resetNext > 0) {
+                        resetNext--
+                        it.setSoLinger(true, 0) // close() sendet RST statt FIN
+                        it.getInputStream().read(ByteArray(64)) // erst die Anfrage abwarten, dann zurücksetzen
+                        return@runCatching
+                    }
+                    current = it; handle(it)
+                }
+            }
         }
 
         /** Simuliert, dass die Lampe offene Verbindungen schließt (Neustart, Leerlauf). */

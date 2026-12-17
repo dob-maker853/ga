@@ -169,6 +169,9 @@ class LampController(
     private fun describe(e: Exception): String = when (e) {
         is KeyMismatchException, is DeviceUnreachableException -> e.message ?: e.toString()
         is SocketTimeoutException -> "Keine Antwort – Lampe hängt oder Netz gestört; es wird automatisch erneut versucht"
+        is java.net.SocketException, is java.io.EOFException ->
+            "Die Lampe hat die Verbindung wiederholt abgebrochen – meist ist gerade eine andere App (Tuya/Smart Life) " +
+                "mit ihr verbunden oder sie startet neu. Es wird automatisch erneut versucht."
         is IllegalArgumentException, is IllegalStateException, is TuyaProtocolException -> e.message ?: e.toString()
         else -> e.message ?: e.javaClass.simpleName
     }
