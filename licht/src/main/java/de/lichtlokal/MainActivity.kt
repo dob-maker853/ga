@@ -126,6 +126,9 @@ private fun ListScreen(
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::import)
     }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(vm::exportBackup)
+    }
 
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
@@ -144,7 +147,10 @@ private fun ListScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menü") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Schlüssel aus Tuya-Cloud holen") }, onClick = { menu = false; onCloud() })
-                        DropdownMenuItem(text = { Text("devices.json importieren") }, onClick = {
+                        DropdownMenuItem(text = { Text("Lampen sichern (Datei)") }, onClick = {
+                            menu = false; exporter.launch("licht-lokal-sicherung.json")
+                        })
+                        DropdownMenuItem(text = { Text("Sicherung / devices.json laden") }, onClick = {
                             menu = false
                             importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
                         })

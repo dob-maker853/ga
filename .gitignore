@@ -7,3 +7,8 @@ local.properties
 # werden beim Build automatisch heruntergeladen
 app/libs/*.aar
 app/src/main/assets/*.onnx
+
+# Signaturschlüssel gehören nie ins Repository
+*.jks
+*.keystore
+LICHT-SIGNATUR-GEHEIM.txt

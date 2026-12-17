@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Fester Signaturschlüssel: Android installiert Updates nur, wenn sie mit demselben Schlüssel signiert
+// sind. Der Schlüssel liegt als GitHub-Secret vor (nie im öffentlichen Repository) und wird vom Workflow
+// nach LICHT_KEYSTORE_FILE geschrieben. Fehlt er, wird – wie bisher – mit dem Debug-Schlüssel signiert.
+val releaseKeystore = System.getenv("LICHT_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.isFile }
+
 android {
     namespace = "de.lichtlokal"
     compileSdk = 35
@@ -16,11 +21,21 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("LICHT_KEYSTORE_PASSWORD")
+                keyAlias = "licht"
+                keyPassword = System.getenv("LICHT_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Für einfache Installation wird auch der Release-Build mit dem Debug-Schlüssel signiert.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
     compileOptions {

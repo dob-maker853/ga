@@ -89,6 +89,11 @@ class ProtocolVectorsTest {
         assertEquals(JsonPrimitive("white"), white["21"])
     }
 
+    @Test fun backupRoundTrip() {
+        val d = ImportedDevice("bf01", "Flur", "abcdefghijklmnop", "192.168.0.9", "3.5", "dj", 2200, 6000)
+        assertEquals(listOf(d), DeviceImport.parse(DeviceImport.export(listOf(d))))
+    }
+
     @Test fun importDevicesJson() {
         val list = DeviceImport.parse(
             """[{"name":"Flur","id":"bf01","key":"abcdefghijklmnop","mac":"x","category":"dj","ip":"192.168.0.9","version":"3.4"},

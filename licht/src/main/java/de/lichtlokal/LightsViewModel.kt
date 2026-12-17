@@ -231,7 +231,9 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
                     localKey = d.localKey,
                     ip = d.ip ?: existing?.ip ?: "",
                     version = d.version ?: existing?.version ?: "3.3",
-                ),
+                    kelvinMin = d.kelvinMin ?: existing?.kelvinMin ?: 2700,
+                    kelvinMax = d.kelvinMax ?: existing?.kelvinMax ?: 6500,
+                ).let { if (existing == null) it.copy(name = d.name) else it },
                 previousId = null,
             )
         }
@@ -241,6 +243,23 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
             append("$added Lampe(n) neu")
             if (renewed > 0) append(", $renewed Schlüssel erneuert")
             if (skipped > 0) append(", $skipped andere Geräte übersprungen")
+        }
+    }
+
+    /** Sichert alle Lampen samt Local Keys in eine Datei (z. B. vor einer Neuinstallation). */
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val text = DeviceImport.export(_lamps.value.map {
+                    ImportedDevice(it.id, it.name, it.localKey, it.ip.ifBlank { null }, it.version, "dj", it.kelvinMin, it.kelvinMax)
+                })
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                }
+                _message.value = "${_lamps.value.size} Lampe(n) gesichert. Die Datei enthält die Local Keys – sicher aufbewahren."
+            } catch (e: Exception) {
+                _message.value = "Sicherung fehlgeschlagen: ${e.message}"
+            }
         }
     }
 
