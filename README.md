@@ -1,3 +1,11 @@
+# Android-Apps
+
+Dieses Repository enthält zwei voneinander unabhängige Apps. Beide werden vom selben
+GitHub-Actions-Workflow gebaut (*Actions → letzter Lauf → Artifacts*):
+
+* **Gesprächsanteil** (`app/`): siehe unten
+* **Licht lokal** (`licht/`): Tuya-WLAN-Lampen ohne Cloud steuern, siehe [licht/README.md](licht/README.md)
+
 # Gesprächsanteil – Android-App
 
 Hört bei einem Gespräch zu, erkennt, **wer** gerade spricht, und zeigt den
