@@ -26,7 +26,7 @@ object Diagnosis {
         val summary: String
             get() = when {
                 !portOpen -> "Unter $host antwortet kein Tuya-Gerät. Die IP-Adresse stimmt nicht, die Lampe ist " +
-                    "ausgeschaltet oder sie ist in einem anderen Netz (z. B. Gastnetz)."
+                    "ausgeschaltet oder sie ist in einem anderen Netz (z. B. Gastnetz). $CLOUD_TIP"
                 workingVersion == ProtocolVersion.V31 -> "Die Lampe antwortet unter $host mit dem älteren Protokoll 3.1. " +
                     "Bei 3.1 prüft die Lampe den Local Key erst beim Schalten – reagiert sie danach nicht, " +
                     "„Lampen abrufen“ wiederholen."
@@ -35,9 +35,14 @@ object Diagnosis {
                     "Die IP-Adresse ist vertauscht – bitte die richtige IP eintragen."
                 else -> "Unter $host ist ein Tuya-Gerät, das aber keinen der bekannten Schlüssel annimmt. " +
                     "Entweder gehört die Adresse einem Gerät, das nicht in der App ist, oder der Local Key dieser " +
-                    "Lampe hat sich geändert (neu gekoppelt) – dann in der App „Lampen abrufen“ wiederholen."
+                    "Lampe hat sich geändert (neu gekoppelt) – dann in der App „Lampen abrufen“ wiederholen. $CLOUD_TIP"
             }
     }
+
+    /** Erfahrung aus der Praxis: frisch gekoppelte Lampen reagierten erst nach einmaligem Cloud-Kontakt lokal. */
+    const val CLOUD_TIP = "Tipp: Frisch gekoppelte Lampen brauchen manchmal einmal kurz Internetzugang, bevor sie " +
+        "lokal reagieren – im Router die Sperre für diese Lampe ein paar Minuten aufheben, Lampe aus- und " +
+        "einschalten, danach wieder sperren."
 
     fun run(
         lamp: Lamp, host: String, others: List<Lamp>, port: Int = 6668, timeoutMs: Int = 3000,

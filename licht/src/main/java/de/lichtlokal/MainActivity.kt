@@ -51,6 +51,15 @@ import de.lichtlokal.tuya.Kelvin
 import de.lichtlokal.tuya.LightMode
 import kotlin.math.roundToInt
 
+/** Versionsnummer der installierten App, z. B. „1.0.63 (7fa70b6)“. */
+@Composable
+fun appVersion(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,6 +210,15 @@ private fun ListScreen(
                     )
                 }
                 items(unknown, key = { "u" + it.id }) { d -> UnknownCard(d) { onEdit(EditRequest(Lamp(d.id, "", "", d.ip, d.version), true)) } }
+            }
+            item {
+                Text(
+                    "Licht lokal · Version ${appVersion()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
             }
             item { Spacer(Modifier.height(72.dp)) }
         }
