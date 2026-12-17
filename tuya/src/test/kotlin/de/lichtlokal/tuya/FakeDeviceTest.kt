@@ -121,6 +121,26 @@ class FakeDeviceTest {
         }
     }
 
+    /**
+     * Schnelles Hin- und Herschalten auf derselben Verbindung: Die Statusmeldung, die die Lampe nach der
+     * Bestätigung des vorigen Befehls schickt, darf nicht als Antwort auf den nächsten gelesen werden.
+     */
+    private fun quickToggle(v: ProtocolVersion) = FakeBulb(v, localKey).use { bulb ->
+        TuyaClient("bf00", localKey, "127.0.0.1", v, bulb.server.localPort, 3000).use { c ->
+            c.status()
+            for (on in listOf(true, false, true, false)) {
+                val reported = c.set(BulbCodec.switch(BulbScheme.B, on))
+                reported["20"]?.let { assertEquals(JsonPrimitive(on), it, "Rückmeldung nach Schalten auf $on") }
+                Thread.sleep(50) // Statusmeldung der Lampe trifft ein, bevor der nächste Befehl kommt
+            }
+            assertEquals(JsonPrimitive(false), c.status()["20"])
+        }
+    }
+
+    @Test fun quickToggle33() = quickToggle(ProtocolVersion.V33)
+    @Test fun quickToggle34() = quickToggle(ProtocolVersion.V34)
+    @Test fun quickToggle35() = quickToggle(ProtocolVersion.V35)
+
     @Test fun protocol33() = roundTrip(ProtocolVersion.V33)
     @Test fun protocol34() = roundTrip(ProtocolVersion.V34)
     @Test fun protocol35() = roundTrip(ProtocolVersion.V35)

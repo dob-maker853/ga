@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.net.SocketTimeoutException
 
 data class LampUi(
@@ -130,7 +131,9 @@ class LampController(
 
     private fun runCommand(dps: Map<String, JsonElement>) {
         try {
-            val reported = withClient { it.set(dps) }
+            // Werte, die wir gerade selbst gesetzt haben, nicht durch Rückmeldungen überschreiben – die Lampe hat
+            // den Befehl bestätigt; verspätete Statusmeldungen könnten noch den alten Wert enthalten.
+            val reported = JsonObject(withClient { it.set(dps) }.filterKeys { it !in dps.keys })
             val sch = scheme
             _ui.update { ui ->
                 ui.copy(

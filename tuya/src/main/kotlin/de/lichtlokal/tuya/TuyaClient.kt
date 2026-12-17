@@ -92,6 +92,7 @@ class TuyaClient(
     @Synchronized
     fun status(): JsonObject {
         connect()
+        drainStale()
         val result = linkedMapOf<String, JsonElement>()
         val (cmd, payload) = queryPayload()
         send(cmd, payload)
@@ -121,6 +122,7 @@ class TuyaClient(
     @Synchronized
     fun set(dps: Map<String, JsonElement>): JsonObject {
         connect()
+        drainStale()
         val t = System.currentTimeMillis() / 1000
         val dpsObj = JsonObject(dps)
         val (cmd, json) = when (version) {
@@ -146,6 +148,23 @@ class TuyaClient(
             if (msg.cmd == cmd) break
         }
         return JsonObject(reported)
+    }
+
+    /**
+     * Verwirft, was die Lampe seit der letzten Anfrage unaufgefordert geschickt hat – vor allem die
+     * Statusmeldung, die sie kurz *nach* der Bestätigung eines Schaltbefehls sendet. Bliebe sie liegen,
+     * würde sie beim nächsten Befehl fälschlich als dessen Antwort gelesen (Schalter springt zurück).
+     */
+    private fun drainStale() {
+        pending = ByteArray(0)
+        val inp = input ?: return
+        try {
+            val buf = ByteArray(4096)
+            while (inp.available() > 0) inp.read(buf, 0, minOf(buf.size, inp.available()))
+        } catch (e: IOException) {
+            close()
+            connect()
+        }
     }
 
     private fun queryPayload(): Pair<Int, ByteArray> {
