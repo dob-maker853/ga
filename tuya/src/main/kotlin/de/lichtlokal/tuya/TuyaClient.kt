@@ -96,17 +96,22 @@ class TuyaClient(
         connect()
         drainStale()
         val result = linkedMapOf<String, JsonElement>()
-        val (cmd, payload) = queryPayload()
+        var (cmd, payload) = queryPayload()
         send(cmd, payload)
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val msg = readFrame(deadline)
+            val msg = try {
+                readFrame(deadline)
+            } catch (e: SocketTimeoutException) {
+                break
+            }
             val json = try {
                 decode(msg)
             } catch (e: DataUnvalid) {
                 if (device22) throw TuyaProtocolException("Gerät meldet 'data unvalid'")
                 device22 = true
                 val (c2, p2) = queryPayload()
+                cmd = c2
                 send(c2, p2)
                 continue
             }
@@ -119,9 +124,12 @@ class TuyaClient(
             val dps = json?.let(::extractDps)
             if (dps != null) {
                 result.putAll(dps)
-                if (msg.cmd == cmd || msg.cmd == Cmd.STATUS || msg.cmd == Cmd.CONTROL_NEW) return JsonObject(result)
+                // Nur die Antwort auf *diese* Abfrage ist vollständig. Unaufgeforderte Statusmeldungen (cmd 8)
+                // enthalten oft nur einzelne Werte – sie werden übernommen, aber es wird weiter gewartet.
+                if (msg.cmd == cmd) return JsonObject(result)
             }
         }
+        // Notfall: Gerät hat nur mit Statusmeldungen geantwortet
         if (result.isNotEmpty()) return JsonObject(result)
         throw SocketTimeoutException("Keine Statusantwort von $host")
     }
@@ -152,7 +160,14 @@ class TuyaClient(
                 if (gotAnything) break else throw e
             }
             gotAnything = true
-            runCatching { decode(msg) }.getOrNull()?.let(::extractDps)?.let(reported::putAll)
+            val json = try {
+                decode(msg)
+            } catch (e: KeyMismatchException) {
+                throw e // Antwort nicht entschlüsselbar: Schlüssel/Version passt nicht – kein Erfolg
+            } catch (e: Exception) {
+                null
+            }
+            json?.let(::extractDps)?.let(reported::putAll)
             if (msg.cmd == cmd) break
         }
         return JsonObject(reported)
