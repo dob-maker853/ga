@@ -51,7 +51,8 @@ fun CloudImportScreen(vm: LightsViewModel, onBack: () -> Unit) {
             Text(
                 "Deine Lampen haben ihre Schlüssel schon – die Tuya-Cloud kennt sie. Mit diesen Schritten holt die App " +
                     "sie einmalig ab. Die Lampen werden dabei nicht verändert und nicht neu gekoppelt. " +
-                    "Dauer: etwa 10 Minuten, Schritte 1–3 am besten am PC oder Tablet.",
+                    "Dauer: etwa 10 Minuten. Schritte 1–3 am besten im Browser eines PCs oder Tablets – dort erscheint in Schritt 3 " +
+                    "ein QR-Code, den du mit dem Handy scannst.",
             )
 
             Step(1, "Entwicklerkonto anlegen") {
@@ -69,6 +70,12 @@ fun CloudImportScreen(vm: LightsViewModel, onBack: () -> Unit) {
                     "„Read Only Status“ → OK. Es erscheint ein QR-Code.")
                 Text("In der Tuya- bzw. Smart-Life-App: Reiter „Ich“ → Scan-Symbol oben rechts → QR-Code scannen → bestätigen. " +
                     "Danach stehen deine Lampen im Projekt unter „Devices“.")
+                Text("Der QR-Code muss auf einem zweiten Bildschirm stehen (PC, Laptop, Tablet, zweites Handy, " +
+                    "Smart-TV-Browser), damit die Kamera des Handys ihn erfassen kann.",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("Nur ein Gerät? Bildschirmfoto vom QR-Code machen und prüfen, ob der Scanner der Tuya-App " +
+                    "ein Bild aus der Galerie („Album“) laden kann – das bieten nicht alle Versionen.",
+                    style = MaterialTheme.typography.bodySmall)
                 Text("Erscheinen keine Geräte, passt das Data Center nicht – dann ein anderes probieren.",
                     style = MaterialTheme.typography.bodySmall)
             }

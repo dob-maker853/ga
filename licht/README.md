@@ -30,7 +30,9 @@ vier Schritte:
 2. Ein Cloud-Projekt erstellen (Data Center „Central Europe“). Unter *Service API* müssen
    „IoT Core“ und „Authorization“ abonniert sein.
 3. *Devices → Link Tuya App Account → Add App Account* und den QR-Code mit der Tuya-/Smart-Life-App
-   scannen (Reiter „Ich“ → Scan-Symbol oben rechts).
+   scannen (Reiter „Ich“ → Scan-Symbol oben rechts). Dafür muss der QR-Code auf einem **zweiten Bildschirm**
+   stehen (PC, Tablet, zweites Handy). Mit nur einem Gerät: Bildschirmfoto machen und prüfen, ob der Scanner
+   der Tuya-App Bilder aus der Galerie laden kann. Das bieten nicht alle Versionen.
 4. *Access ID* und *Access Secret* aus der Projektübersicht in die App kopieren und **„Lampen abrufen“**
    tippen. Die App findet die Lampen danach selbst im WLAN.
 
