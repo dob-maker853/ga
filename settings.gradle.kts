@@ -13,4 +13,6 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "GespraechsAnteil"
-include(":app")
+include(":app")      // Gesprächsanteil
+include(":licht")    // Licht lokal – Tuya-Lampen ohne Cloud steuern
+include(":tuya")     // lokales Tuya-Protokoll (reine Kotlin-Bibliothek)
