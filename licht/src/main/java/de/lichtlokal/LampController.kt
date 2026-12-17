@@ -33,7 +33,17 @@ data class LampUi(
     val lastOk: Long = 0,
     /** Fehlversuche in Folge – steuert, wie oft automatisch neu versucht wird */
     val failures: Int = 0,
+    /**
+     * Lampe ist nicht erreichbar und meldet sich auch nicht im WLAN – im Alltag fast immer: am
+     * Lichtschalter ausgeschaltet. Wird als „Aus“ angezeigt, nicht als Fehler.
+     */
+    val offline: Boolean = false,
 )
+
+/** Kein Strom / nicht im WLAN – im Gegensatz zu echten Fehlern (Schlüssel, Protokoll, belegte Verbindung). */
+internal fun isOffline(e: Exception): Boolean =
+    (e is DeviceUnreachableException && !e.lampSeen) ||
+        (e is IllegalStateException && e.message?.contains("IP-Adresse unbekannt") == true)
 
 /**
  * Steuert eine Lampe. Befehle werden in einem „konfliierenden“ Kanal gesammelt: Beim Ziehen eines
@@ -107,7 +117,14 @@ class LampController(
                     LampUi(BulbCodec.parse(sch, dps, it.state ?: BulbState(), full = true), lastOk = System.currentTimeMillis())
                 }
             } catch (e: Exception) {
-                _ui.update { it.copy(loading = false, error = describe(e), failures = it.failures + 1) }
+                val off = isOffline(e)
+                _ui.update {
+                    it.copy(
+                        loading = false, error = describe(e), failures = it.failures + 1, offline = off,
+                        // ohne Strom ist die Lampe aus – so anzeigen, statt den alten Zustand stehen zu lassen
+                        state = if (off) it.state?.copy(on = false) else it.state,
+                    )
+                }
             }
         }
     }
@@ -142,7 +159,14 @@ class LampController(
                 )
             }
         } catch (e: Exception) {
-            _ui.update { it.copy(error = describe(e), failures = it.failures + 1) }
+            val off = isOffline(e)
+            _ui.update {
+                it.copy(
+                    error = describe(e), failures = it.failures + 1, offline = off,
+                    // Befehl kam nicht an: bei stromloser Lampe den Schalter auf „Aus“ zurücksetzen
+                    state = if (off) it.state?.copy(on = false) else it.state,
+                )
+            }
         }
     }
 

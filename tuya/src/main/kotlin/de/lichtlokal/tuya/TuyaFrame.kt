@@ -32,7 +32,12 @@ open class TuyaProtocolException(message: String, cause: Throwable? = null) : Ex
 class KeyMismatchException(message: String, cause: Throwable? = null) : TuyaProtocolException(message, cause)
 
 /** Unter der Adresse ist kein TCP-Verbindungsaufbau möglich (aus, andere IP, anderes Gerät, Port belegt). */
-class DeviceUnreachableException(val host: String, cause: Throwable) :
+class DeviceUnreachableException(
+    val host: String,
+    cause: Throwable,
+    /** true: Die Lampe meldet sich im WLAN (hat also Strom), nimmt aber keine Verbindung an. */
+    val lampSeen: Boolean = false,
+) :
     java.io.IOException("$host nicht erreichbar: ${cause.message ?: cause.javaClass.simpleName}", cause)
 
 /**

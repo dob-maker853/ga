@@ -154,6 +154,7 @@ class ResilientConnection(
                 found.ip,
                 IOException("Lampe ist im WLAN, nimmt aber keine Verbindung an – vermutlich ist gerade eine andere " +
                     "App (Tuya/Smart Life, Home Assistant) mit ihr verbunden; die meisten Lampen erlauben nur eine"),
+                lampSeen = true,
             )
         }
         if (found == null && last is DeviceUnreachableException) {

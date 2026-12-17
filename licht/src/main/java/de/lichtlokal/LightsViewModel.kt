@@ -133,7 +133,10 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
                     val ui = c.ui.value
                     if (ui.loading) return@forEach
                     val due = if (ui.error != null || ui.state == null) {
-                        val backoff = (15_000L shl (ui.failures - 1).coerceIn(0, 3)).coerceAtMost(120_000L)
+                        // stromlose Lampen öfter prüfen (höchstens 30 s), damit sie nach dem Einschalten am
+                        // Lichtschalter schnell wieder bedienbar sind
+                        val cap = if (ui.offline) 30_000L else 120_000L
+                        val backoff = (15_000L shl (ui.failures - 1).coerceIn(0, 3)).coerceAtMost(cap)
                         now - (lastAttempt[lamp.id] ?: 0L) >= backoff
                     } else {
                         now - ui.lastOk >= 60_000L

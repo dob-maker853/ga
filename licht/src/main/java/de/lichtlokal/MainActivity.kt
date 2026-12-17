@@ -237,9 +237,12 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                 Text(lamp.name.ifBlank { lamp.id }, style = MaterialTheme.typography.titleMedium)
                 // Einzelne Aussetzer (Lampe startet neu, Verbindung zurückgesetzt) behebt die App selbst –
                 // erst nach mehreren Fehlversuchen in Folge wird der Fehler rot angezeigt.
-                val transient = ui.error != null && ui.failures in 1..2
+                // Ohne Strom (am Lichtschalter aus) ist kein Fehler, sondern einfach „aus“.
+                val offline = ui.error != null && ui.offline
+                val transient = ui.error != null && !offline && ui.failures in 1..2
                 Text(
                     when {
+                        offline -> "Aus – ohne Strom (Lichtschalter?)"
                         transient -> "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …"
                         ui.error != null -> ui.error!!
                         st == null -> if (ui.loading) "Verbinde …" else "Status unbekannt"
@@ -249,11 +252,11 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                             if (st.hasTemperature) " · ${Kelvin.fromWarmth(st.warmth, lamp.kelvinMin, lamp.kelvinMax)} K" else ""
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (ui.error != null && !transient) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (ui.error != null && !transient && !offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                 )
             }
-            if (ui.error != null && st == null) {
+            if (ui.error != null && st == null && !ui.offline) {
                 IconButton(onClick = { controller.refresh() }) { Icon(Icons.Filled.Refresh, "Erneut versuchen") }
             } else {
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
@@ -343,14 +346,22 @@ private fun DetailScreen(
                 LightDot(st, lamp, 72)
                 Spacer(Modifier.width(20.dp))
                 Text(
-                    if (st == null) (if (ui.loading) "Verbinde …" else "Keine Verbindung") else if (st.on) "An" else "Aus",
+                    if (ui.error != null && ui.offline) "Aus (ohne Strom)"
+                    else if (st == null) (if (ui.loading) "Verbinde …" else "Keine Verbindung") else if (st.on) "An" else "Aus",
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f),
                 )
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
             }
 
-            if (ui.error != null && ui.failures in 1..2) {
+            if (ui.error != null && ui.offline) {
+                Text(
+                    "Die Lampe ist nicht erreichbar – vermutlich am Lichtschalter ausgeschaltet. Sobald sie wieder " +
+                        "Strom hat, verbindet sich die App von selbst (innerhalb von etwa 30 Sekunden).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (ui.error != null && ui.failures in 1..2) {
                 Text(
                     "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …",
                     style = MaterialTheme.typography.bodySmall,
