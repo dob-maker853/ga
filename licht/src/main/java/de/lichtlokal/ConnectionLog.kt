@@ -21,6 +21,7 @@ enum class LogKind(val title: String) {
     UNREACHABLE("Nicht erreichbar"),
     RECOVERED("Wieder erreichbar"),
     STALE("Verbindung von der Lampe geschlossen"),
+    RESET("Verbindung von der Lampe zurückgesetzt"),
 }
 
 data class LogEntry(val time: Long, val lamp: String, val kind: LogKind, val detail: String)
@@ -49,6 +50,7 @@ class ConnectionLog(context: Context) {
             is ConnectionEvent.Unreachable -> LogKind.UNREACHABLE to e.reason
             is ConnectionEvent.Recovered -> LogKind.RECOVERED to "nach ${formatDuration(e.afterMs)}"
             ConnectionEvent.StaleConnectionReplaced -> LogKind.STALE to "automatisch neu verbunden"
+            ConnectionEvent.ResetRetried -> LogKind.RESET to "zweiter Versuch erfolgreich"
         }
         when (kind) {
             LogKind.UNREACHABLE, LogKind.KEY_MISMATCH -> {

@@ -126,6 +126,9 @@ class TuyaCloudImport(
         "1010", "1011" -> "Zugangstoken ungültig – bitte erneut versuchen ($msg)"
         "1106" -> "Keine Berechtigung – ist das Tuya-App-Konto mit dem Cloud-Projekt verknüpft, " +
             "und stimmt das Rechenzentrum? ($msg)"
+        "28841001" -> "Im Cloud-Projekt ist der Dienst „IoT Core“ nicht abonniert. Auf platform.tuya.com im Projekt " +
+            "unter „Service API“ → „Go to Authorize“ „IoT Core“ und „Authorization“ abonnieren (kostenlose Trial Edition, " +
+            "Pop-up-Blocker ausschalten) und es danach erneut versuchen. ($msg)"
         else -> "Tuya-Cloud: $msg" + (code?.let { " (Code $it)" } ?: "") +
             " – häufige Ursachen: falsches Rechenzentrum oder abgelaufener kostenloser Testzeitraum des Cloud-Projekts"
     }

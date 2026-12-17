@@ -126,6 +126,9 @@ private fun ListScreen(
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::import)
     }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(vm::exportBackup)
+    }
 
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
@@ -144,7 +147,10 @@ private fun ListScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menü") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Schlüssel aus Tuya-Cloud holen") }, onClick = { menu = false; onCloud() })
-                        DropdownMenuItem(text = { Text("devices.json importieren") }, onClick = {
+                        DropdownMenuItem(text = { Text("Lampen sichern (Datei)") }, onClick = {
+                            menu = false; exporter.launch("licht-lokal-sicherung.json")
+                        })
+                        DropdownMenuItem(text = { Text("Sicherung / devices.json laden") }, onClick = {
                             menu = false
                             importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
                         })
@@ -224,8 +230,12 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(lamp.name.ifBlank { lamp.id }, style = MaterialTheme.typography.titleMedium)
+                // Einzelne Aussetzer (Lampe startet neu, Verbindung zurückgesetzt) behebt die App selbst –
+                // erst nach mehreren Fehlversuchen in Folge wird der Fehler rot angezeigt.
+                val transient = ui.error != null && ui.failures in 1..2
                 Text(
                     when {
+                        transient -> "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …"
                         ui.error != null -> ui.error!!
                         st == null -> if (ui.loading) "Verbinde …" else "Status unbekannt"
                         !st.on -> "Aus"
@@ -234,7 +244,7 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                             if (st.hasTemperature) " · ${Kelvin.fromWarmth(st.warmth, lamp.kelvinMin, lamp.kelvinMax)} K" else ""
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (ui.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (ui.error != null && !transient) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                 )
             }
@@ -329,7 +339,13 @@ private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> U
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
             }
 
-            ui.error?.let {
+            if (ui.error != null && ui.failures in 1..2) {
+                Text(
+                    "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else ui.error?.let {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer)

@@ -56,9 +56,24 @@ data class ImportedDevice(
     val ip: String?,
     val version: String?,
     val category: String?,
+    /** nur in Sicherungen von „Licht lokal“ enthalten */
+    val kelvinMin: Int? = null,
+    val kelvinMax: Int? = null,
 )
 
 object DeviceImport {
+    /**
+     * Schreibt eine Sicherung im Format von devices.json (lesbar auch für tinytuya) – ergänzt um den
+     * Kelvin-Bereich. Enthält die Local Keys!
+     */
+    fun export(devices: List<ImportedDevice>): String = JsonArray(devices.map { d ->
+        kotlinx.serialization.json.buildJsonObject {
+            put("name", d.name); put("id", d.id); put("key", d.localKey); put("category", d.category ?: "dj")
+            d.ip?.let { put("ip", it) }; d.version?.let { put("version", it) }
+            d.kelvinMin?.let { put("kmin", it) }; d.kelvinMax?.let { put("kmax", it) }
+        }
+    }).toString()
+
     /** Liest eine devices.json (Array von Objekten mit mindestens "id" und "key"). */
     fun parse(json: String): List<ImportedDevice> {
         val root = Json.parseToJsonElement(json)
@@ -80,6 +95,8 @@ object DeviceImport {
                 ip = s("ip"),
                 version = (o["version"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
                 category = s("category"),
+                kelvinMin = (o["kmin"] as? JsonPrimitive)?.content?.toIntOrNull(),
+                kelvinMax = (o["kmax"] as? JsonPrimitive)?.content?.toIntOrNull(),
             )
         }
     }

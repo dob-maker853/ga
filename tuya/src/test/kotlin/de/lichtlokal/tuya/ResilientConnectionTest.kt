@@ -65,6 +65,21 @@ class ResilientConnectionTest {
         }
     }
 
+    @Test fun connectionResetByLampIsRetriedQuietly() {
+        FakeDeviceTest.FakeBulb(ProtocolVersion.V33, key).use { bulb ->
+            val events = mutableListOf<ConnectionEvent>()
+            var located = 0
+            bulb.resetNext = 1
+            ResilientConnection("bf00", key, Endpoint("127.0.0.1", ProtocolVersion.V33), { located++; null },
+                onEvent = { events += it }, timeoutMs = 2000, port = bulb.server.localPort).use { c ->
+                assertEquals(JsonPrimitive(500), c.run { it.status() }["22"])
+                assertEquals(ProtocolVersion.V33, c.endpoint?.version) // keine Versionsänderung durch Probieren
+            }
+            assertEquals(listOf<ConnectionEvent>(ConnectionEvent.ResetRetried), events)
+            assertEquals(0, located) // keine WLAN-Suche nötig
+        }
+    }
+
     @Test fun changedKeyIsReportedAsSuch() {
         FakeDeviceTest.FakeBulb(ProtocolVersion.V34, "ffffffffffffffff").use { bulb ->
             val events = mutableListOf<ConnectionEvent>()

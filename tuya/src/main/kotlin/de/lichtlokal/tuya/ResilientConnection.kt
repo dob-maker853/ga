@@ -10,6 +10,8 @@ data class Endpoint(val ip: String, val version: ProtocolVersion)
 sealed class ConnectionEvent {
     /** Eine offen gehaltene Verbindung war tot und wurde ersetzt (normal, kein Fehler). */
     data object StaleConnectionReplaced : ConnectionEvent()
+    /** Die Lampe hat eine neue Verbindung sofort zurückgesetzt (z. B. weil sie gerade beschäftigt war); ein zweiter Versuch half. */
+    data object ResetRetried : ConnectionEvent()
     data class IpChanged(val from: String, val to: String) : ConnectionEvent()
     data class VersionChanged(val from: ProtocolVersion, val to: ProtocolVersion) : ConnectionEvent()
     /** Lampe antwortet unter ihrer Adresse, aber der Schlüssel passt nicht (in der Regel: neu gekoppelt). */
@@ -42,6 +44,8 @@ class ResilientConnection(
     private val probeTimeoutMs: Int = 2500,
     private val port: Int = 6668,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Wartezeit vor dem zweiten Versuch nach einem Verbindungsabbruch durch die Lampe */
+    private val resetRetryDelayMs: Long = 800,
 ) : Closeable {
 
     @Volatile var endpoint: Endpoint? = endpoint
@@ -78,7 +82,20 @@ class ResilientConnection(
         return heal(ep, first, block)
     }
 
-    private fun <T> heal(old: Endpoint?, first: Exception, block: (TuyaClient) -> T): T {
+    private fun <T> heal(old: Endpoint?, firstError: Exception, block: (TuyaClient) -> T): T {
+        var first = firstError
+        // 0) Kurzer Abbruch durch die Lampe (Reset, geschlossene Verbindung): gleiche Adresse nach
+        //    einer kurzen Pause erneut versuchen – das ist bei Tuya-Lampen normal und kein Grund zu suchen.
+        if (old != null && isTransient(first)) {
+            Thread.sleep(resetRetryDelayMs)
+            try {
+                val r = attempt(old, timeoutMs, block)
+                onEvent(ConnectionEvent.ResetRetried)
+                return succeed(r)
+            } catch (e: Exception) {
+                first = e
+            }
+        }
         if (failingSince == null) failingSince = clock()
         var last = first
         var current = old
@@ -147,6 +164,10 @@ class ResilientConnection(
         }
         throw last
     }
+
+    /** Verbindung wurde aufgebaut, dann von der Lampe abgebrochen (RST, EOF) – kein Zeichen für falsche Daten. */
+    private fun isTransient(e: Exception): Boolean =
+        e is IOException && e !is DeviceUnreachableException && e !is java.net.SocketTimeoutException
 
     private fun adopt(old: Endpoint?, new: Endpoint) {
         if (old != null && old.ip != new.ip) onEvent(ConnectionEvent.IpChanged(old.ip, new.ip))
