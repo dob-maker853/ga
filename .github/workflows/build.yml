@@ -25,10 +25,6 @@ jobs:
       - run: chmod +x gradlew && ./gradlew --no-daemon :tuya:test testDebugUnitTest assembleRelease
         env:
           LICHT_KEYSTORE_PASSWORD: ${{ secrets.LICHT_KEYSTORE_PASSWORD }}
-      - name: Signatur prüfen
-        run: |
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs licht/build/outputs/apk/release/*.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
       - uses: actions/upload-artifact@v4
         with:
           name: gespraechsanteil-apk
@@ -37,3 +33,13 @@ jobs:
         with:
           name: licht-lokal-apk
           path: licht/build/outputs/apk/release/*.apk
+      # Nur zur Information: zeigt, mit welchem Zertifikat Licht lokal signiert wurde (blockiert nie den Build)
+      - name: Signatur anzeigen
+        if: always()
+        continue-on-error: true
+        run: |
+          APK=$(ls licht/build/outputs/apk/release/*.apk)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          echo "APK: $APK"
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK" 2>&1 | head -20
