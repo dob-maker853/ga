@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.lichtlokal.tuya.DeviceImport
 import de.lichtlokal.tuya.DiscoveredDevice
+import de.lichtlokal.tuya.ForceScan
 import de.lichtlokal.tuya.ImportedDevice
 import de.lichtlokal.tuya.TuyaCloudImport
 import de.lichtlokal.tuya.TuyaRegion
@@ -63,14 +64,45 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         found
     }
 
-    /** Findet eine Lampe im WLAN; nutzt eine höchstens 20 s alte Suche, statt erneut zu suchen. */
+    /**
+     * Findet eine Lampe im WLAN: zuerst über ihre UDP-Meldungen (höchstens 20 s alte Suche wird
+     * wiederverwendet), sonst über die gründliche Suche.
+     */
     private fun locateBlocking(id: String): DiscoveredDevice? = runBlocking {
         val (time, cached) = lastScan
-        if (System.currentTimeMillis() - time < 20_000) {
-            cached.firstOrNull { it.id == id }?.let { return@runBlocking it }
-            return@runBlocking null
+        val viaBroadcast = if (System.currentTimeMillis() - time < 20_000) cached.firstOrNull { it.id == id }
+        else runScan(untilId = id).firstOrNull { it.id == id }
+        viaBroadcast ?: forceLocate(id)
+    }
+
+    // ------------------------------------------------------------ gründliche Suche
+
+    @Volatile private var openHostsCache: Pair<Long, List<ForceScan.Target>> = 0L to emptyList()
+    private val lastForceAttempt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Für Lampen, die sich nicht per Broadcast melden (z. B. ohne Internetzugang): alle Adressen im
+     * Heimnetz auf den Tuya-Port prüfen und die Lampe an ihrem Local Key erkennen. Je Lampe höchstens
+     * einmal pro Minute.
+     */
+    private suspend fun forceLocate(id: String): DiscoveredDevice? = withContext(Dispatchers.IO) {
+        val lamp = _lamps.value.firstOrNull { it.id == id } ?: return@withContext null
+        if (lamp.localKey.toByteArray().size != 16) return@withContext null
+        val now = System.currentTimeMillis()
+        if (now - (lastForceAttempt[id] ?: 0L) < 60_000) return@withContext null
+        lastForceAttempt[id] = now
+        scanMutex.withLock {
+            val (t, cachedHosts) = openHostsCache
+            val open = if (now - t < 120_000 && cachedHosts.isNotEmpty()) cachedHosts
+            else ForceScan.openHosts(scanner.subnetHosts().map { ForceScan.Target(it) })
+                .also { openHostsCache = System.currentTimeMillis() to it }
+            // Adressen, die schon anderen Lampen gehören, zuletzt probieren
+            val taken = _lamps.value.filter { it.id != id }.map { it.ip }.toSet()
+            val ordered = open.sortedBy { it.host in taken }
+            ForceScan.identify(lamp.id, lamp.localKey, ordered)?.let { (target, version) ->
+                DiscoveredDevice(lamp.id, target.host, version.text, null)
+            }
         }
-        runScan(untilId = id).firstOrNull { it.id == id }
     }
 
     /** Von der Selbstheilung gefundene neue IP/Version speichern, ohne die Verbindung anzufassen. */
@@ -156,6 +188,23 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
                     list.forEach { controllers[it.id]?.update(it) }
                 }
                 _unknown.value = found.filter { it.id !in known }
+                // Lampen ohne Adresse, die sich nicht gemeldet haben: gründlich suchen
+                val missing = _lamps.value.filter { l -> l.ip.isBlank() && found.none { it.id == l.id } }
+                if (missing.isNotEmpty()) {
+                    if (!quiet) _message.value = "Gründliche Suche nach ${missing.size} Lampe(n) …"
+                    missing.forEach { lastForceAttempt.remove(it.id) }
+                    var foundForced = 0
+                    missing.forEach { l ->
+                        forceLocate(l.id)?.let { d ->
+                            foundForced++
+                            val upd = l.copy(ip = d.ip, version = d.version)
+                            persistQuiet(upd)
+                            controllers[l.id]?.update(upd)
+                        }
+                    }
+                    if (!quiet) _message.value = "Gründliche Suche: $foundForced von ${missing.size} Lampe(n) gefunden"
+                    if (!quiet) return@launch
+                }
                 if (!quiet) _message.value = when {
                     found.isEmpty() -> "Keine Tuya-Geräte gefunden. Gleiches WLAN? Manche Router blockieren Broadcasts zwischen Geräten."
                     else -> "${found.size} Gerät(e) gefunden" +
