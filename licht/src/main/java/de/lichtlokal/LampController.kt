@@ -164,6 +164,9 @@ class LampController(
         }
     }
 
+    /** Offene Verbindung schließen (z. B. vor einer Verbindungsprüfung – Lampen erlauben oft nur eine). */
+    fun closeConnection() = connection.close()
+
     fun dispose() {
         worker.cancel(); idleJob?.cancel(); commands.close()
         scope.launch(Dispatchers.IO) { connection.close() }

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.lichtlokal.tuya.DeviceImport
+import de.lichtlokal.tuya.Diagnosis
 import de.lichtlokal.tuya.DiscoveredDevice
 import de.lichtlokal.tuya.ForceScan
 import de.lichtlokal.tuya.ImportedDevice
@@ -309,6 +310,21 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _message.value = "Sicherung fehlgeschlagen: ${e.message}"
             }
+        }
+    }
+
+    /** Verbindungsprüfung für eine Lampe an ihrer eingetragenen IP-Adresse. */
+    fun diagnose(lamp: Lamp, onResult: (Diagnosis.Result?) -> Unit) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (lamp.ip.isBlank()) return@withContext null
+                // Alle offenen Verbindungen schließen: viele Lampen erlauben nur eine, und die Prüfung
+                // probiert an dieser Adresse auch die Schlüssel der anderen Lampen.
+                controllers.values.forEach { runCatching { it.closeConnection() } }
+                val others = _lamps.value.filter { it.id != lamp.id }.map { Diagnosis.Lamp(it.name, it.id, it.localKey) }
+                runCatching { Diagnosis.run(Diagnosis.Lamp(lamp.name, lamp.id, lamp.localKey), lamp.ip, others) }.getOrNull()
+            }
+            onResult(result)
         }
     }
 

@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.lichtlokal.tuya.BulbCodec
+import de.lichtlokal.tuya.Diagnosis
 import de.lichtlokal.tuya.BulbState
 import de.lichtlokal.tuya.DiscoveredDevice
 import de.lichtlokal.tuya.Kelvin
@@ -89,7 +90,11 @@ fun App(vm: LightsViewModel = viewModel()) {
         LogScreen(vm.log, onBack = { showLog = false })
     } else if (open != null) {
         BackHandler { openId = null }
-        DetailScreen(open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) })
+        DetailScreen(
+            open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) },
+            onDiagnose = { done -> vm.diagnose(open, done) },
+            onApplyVersion = { v -> vm.save(open.copy(version = v), open.id) },
+        )
     } else {
         ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true }, onCloud = { showCloud = true })
     }
@@ -304,8 +309,14 @@ private fun lerp(a: Color, b: Color, t: Float) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> Unit, onEdit: () -> Unit) {
+private fun DetailScreen(
+    lamp: Lamp, controller: LampController, onBack: () -> Unit, onEdit: () -> Unit,
+    onDiagnose: ((Diagnosis.Result?) -> Unit) -> Unit, onApplyVersion: (String) -> Unit,
+) {
     val ui by controller.ui.collectAsStateWithLifecycle()
+    var diagnosing by remember { mutableStateOf(false) }
+    var diagnosis by remember { mutableStateOf<Diagnosis.Result?>(null) }
+    var diagnosisFailed by remember { mutableStateOf(false) }
     val st = ui.state
     var tab by rememberSaveable(lamp.id) { mutableStateOf<LightMode?>(null) }
     val mode = tab ?: if (st?.mode == LightMode.COLOUR) LightMode.COLOUR else LightMode.WHITE
@@ -352,6 +363,18 @@ private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> U
                         TextButton(onClick = { controller.refresh() }) { Text("Erneut") }
                     }
                 }
+                OutlinedButton(
+                    enabled = !diagnosing && lamp.ip.isNotBlank(),
+                    onClick = {
+                        diagnosing = true
+                        onDiagnose { r -> diagnosing = false; diagnosis = r; diagnosisFailed = r == null }
+                    },
+                ) {
+                    if (diagnosing) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp)); Text("Prüfe … (bis zu 1 Minute)")
+                    } else Text("Verbindung prüfen")
+                }
             }
 
             if (st == null) return@Column
@@ -371,9 +394,41 @@ private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> U
             else ColourControls(st, controller)
         }
     }
+    diagnosis?.let { DiagnosisDialog(it, onApply = onApplyVersion, onDismiss = { diagnosis = null }) }
+    if (diagnosisFailed) {
+        AlertDialog(
+            onDismissRequest = { diagnosisFailed = false },
+            title = { Text("Verbindung prüfen") },
+            text = { Text("Prüfung nicht möglich – ist eine IP-Adresse eingetragen und das Handy im Heimnetz?") },
+            confirmButton = { TextButton(onClick = { diagnosisFailed = false }) { Text("OK") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosisDialog(r: Diagnosis.Result, onApply: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Verbindung prüfen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.summary)
+                if (r.portOpen) {
+                    Text("Ergebnis je Protokollversion an ${r.host}:", style = MaterialTheme.typography.labelLarge)
+                    r.perVersion.forEach { (v, s) -> Text("${v.text}: $s", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = {
+            val v = r.workingVersion
+            if (v != null) TextButton(onClick = { onApply(v.text); onDismiss() }) { Text("${v.text} übernehmen") }
+            else TextButton(onClick = onDismiss) { Text("OK") }
+        },
+        dismissButton = { if (r.workingVersion != null) TextButton(onClick = onDismiss) { Text("Schließen") } },
+    )
+}
+
 @Composable
 private fun WhiteControls(lamp: Lamp, st: BulbState, c: LampController) {
     SectionLabel("Helligkeit", "${(st.brightness * 100).roundToInt()} %")
