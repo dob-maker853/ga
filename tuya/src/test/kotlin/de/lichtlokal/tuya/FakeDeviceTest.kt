@@ -57,10 +57,12 @@ class FakeDeviceTest {
                 val msg = TuyaFrame.unpack(head + rest, if (version == ProtocolVersion.V33) null else key, hasRetcode = false)
                 check(msg.checksumOk)
                 var p = msg.payload
+                // Versionskopf tragen nur Steuerbefehle, nie die (zufälligen) Daten der Schlüsselaushandlung
+                val hasHeader = msg.cmd == Cmd.CONTROL || msg.cmd == Cmd.CONTROL_NEW
                 when (version) {
-                    ProtocolVersion.V33 -> { if (p.size % 16 != 0) p = p.copyOfRange(15, p.size); p = TuyaCrypto.ecbDecrypt(key, p) }
-                    ProtocolVersion.V34 -> { p = TuyaCrypto.ecbDecrypt(key, p); if (p.size >= 15 && p[0] == '3'.code.toByte()) p = p.copyOfRange(15, p.size) }
-                    ProtocolVersion.V35 -> if (p.size >= 15 && p[0] == '3'.code.toByte() && p[1] == '.'.code.toByte()) p = p.copyOfRange(15, p.size)
+                    ProtocolVersion.V33 -> { if (hasHeader) p = p.copyOfRange(15, p.size); p = TuyaCrypto.ecbDecrypt(key, p) }
+                    ProtocolVersion.V34 -> { p = TuyaCrypto.ecbDecrypt(key, p); if (hasHeader) p = p.copyOfRange(15, p.size) }
+                    ProtocolVersion.V35 -> if (hasHeader) p = p.copyOfRange(15, p.size)
                 }
                 when (msg.cmd) {
                     Cmd.SESS_KEY_NEG_START -> { localNonce = p; reply(Cmd.SESS_KEY_NEG_RESP, remoteNonce + TuyaCrypto.hmacSha256(realKey, p)) }
