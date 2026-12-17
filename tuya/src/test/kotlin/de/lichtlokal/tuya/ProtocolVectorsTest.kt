@@ -48,6 +48,37 @@ class ProtocolVectorsTest {
         assertEquals("""{"dps":{"1":true}}""", TuyaCrypto.ecbDecrypt(key, enc).decodeToString())
     }
 
+    /** 3.1-Befehl, erzeugt mit tinytuya 1.22.0 (Device(version=3.1)._encode_message, CONTROL, seqno 1). */
+    @Test fun protocol31ControlFrameMatchesTinytuya() {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        val received = java.util.concurrent.CompletableFuture<ByteArray>()
+        kotlin.concurrent.thread(isDaemon = true) {
+            server.accept().use { s -> val buf = ByteArray(4096); val n = s.getInputStream().read(buf); received.complete(buf.copyOf(n)) }
+        }
+        server.use {
+            TuyaClient("bf31", "0123456789abcdef", "127.0.0.1", ProtocolVersion.V31, it.localPort, 300).use { c ->
+                runCatching { c.set(mapOf("1" to JsonPrimitive(true))) }
+            }
+        }
+        val frame = received.get(3, java.util.concurrent.TimeUnit.SECONDS)
+        // Nutzdaten enthalten einen Zeitstempel – daher Aufbau prüfen und mit tinytuya-Verfahren gegenrechnen
+        val payload = TuyaFrame.unpack(frame, null, hasRetcode = false).payload.decodeToString()
+        assertTrue(payload.startsWith("3.1") && payload.length > 19)
+        val b64 = payload.substring(19)
+        val md5 = java.security.MessageDigest.getInstance("MD5")
+            .digest("data=$b64||lpv=3.1||0123456789abcdef".toByteArray()).joinToString("") { "%02x".format(it) }
+        assertEquals(md5.substring(8, 24), payload.substring(3, 19))
+        val json = TuyaCrypto.ecbDecrypt("0123456789abcdef".toByteArray(), java.util.Base64.getDecoder().decode(b64)).decodeToString()
+        assertTrue(json.contains("\"dps\":{\"1\":true}"))
+        // Bekannter tinytuya-Rahmen für festen Inhalt: Prüfsumme/Aufbau identisch auswertbar
+        val tt = unhex("000055aa00000001000000070000005b332e313561313161313832353362336435663669524c3062375871683747314e70707939525039414548376a76634b634b4a376b36666e542f3531516d4d4441417272542f55644b5269506775536859714832ac0272e00000aa55")
+        val ttPayload = TuyaFrame.unpack(tt, null, hasRetcode = false)
+        assertTrue(ttPayload.checksumOk)
+        val ttB64 = ttPayload.payload.decodeToString().substring(19)
+        assertEquals("""{"devId":"bf31","dps":{"1":true}}""",
+            TuyaCrypto.ecbDecrypt("0123456789abcdef".toByteArray(), java.util.Base64.getDecoder().decode(ttB64)).decodeToString())
+    }
+
     @Test fun udpKey() = assertEquals("6c1ec8e2bb9bb59ab50b0daf649b410a", hex(TuyaCrypto.UDP_KEY))
 
     @Test fun udpBroadcast33() {

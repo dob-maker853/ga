@@ -9,6 +9,11 @@ plugins {
 // nach LICHT_KEYSTORE_FILE geschrieben. Fehlt er, wird – wie bisher – mit dem Debug-Schlüssel signiert.
 val releaseKeystore = System.getenv("LICHT_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.isFile }
 
+// Versionsnummer: auf GitHub Actions die fortlaufende Build-Nummer (steigt mit jedem Build, damit Android
+// Updates akzeptiert) plus Kurzform des Commits; lokal 1.0.0.
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+val ciCommit = System.getenv("GITHUB_SHA")?.take(7)
+
 android {
     namespace = "de.lichtlokal"
     compileSdk = 35
@@ -17,8 +22,8 @@ android {
         applicationId = "de.lichtlokal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = ciRunNumber ?: 1
+        versionName = "1.0.${ciRunNumber ?: 0}" + (ciCommit?.let { " ($it)" } ?: "")
     }
 
     signingConfigs {

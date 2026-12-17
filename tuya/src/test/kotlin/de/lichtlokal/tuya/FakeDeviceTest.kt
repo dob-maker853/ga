@@ -18,7 +18,7 @@ import kotlin.test.assertFailsWith
 class FakeDeviceTest {
     private val localKey = "0123456789abcdef"
 
-    internal class FakeBulb(val version: ProtocolVersion, keyStr: String, port: Int = 0) : AutoCloseable {
+    internal class FakeBulb(val version: ProtocolVersion, keyStr: String, port: Int = 0, val deviceId: String = "bf00") : AutoCloseable {
         val server = ServerSocket(port, 50, java.net.InetAddress.getByName("127.0.0.1"))
         val realKey = keyStr.toByteArray()
         val dps = linkedMapOf<String, JsonElement>(
@@ -57,6 +57,8 @@ class FakeDeviceTest {
             val remoteNonce = TuyaCrypto.randomBytes(16)
             fun reply(cmd: Int, payload: ByteArray, withHeader: Boolean = false) {
                 val frame = when (version) {
+                    // 3.1: Antworten auf Abfragen im Klartext, Statusmeldungen wie Befehle verschlüsselt
+                    ProtocolVersion.V31 -> TuyaFrame.pack55AA(seq++, cmd, if (withHeader) encode31(payload) else payload, retcode = 0)
                     // 3.3: Versionskopf steht unverschlüsselt vor dem Chiffretext
                     ProtocolVersion.V33 -> TuyaFrame.pack55AA(seq++, cmd, if (payload.isEmpty()) payload else
                         (if (withHeader) version.header else ByteArray(0)) + TuyaCrypto.ecbEncrypt(key, payload), retcode = 0)
@@ -71,12 +73,18 @@ class FakeDeviceTest {
                 val head = ByteArray(TuyaFrame.HEADER_6699); inp.readFully(head)
                 val total = TuyaFrame.totalLength(head)
                 val rest = ByteArray(total - head.size); inp.readFully(rest)
-                val msg = TuyaFrame.unpack(head + rest, if (version == ProtocolVersion.V33) null else key, hasRetcode = false)
+                val msg = TuyaFrame.unpack(head + rest, if (version == ProtocolVersion.V31 || version == ProtocolVersion.V33) null else key, hasRetcode = false)
                 check(msg.checksumOk)
                 var p = msg.payload
                 // Versionskopf tragen nur Steuerbefehle, nie die (zufälligen) Daten der Schlüsselaushandlung
                 val hasHeader = msg.cmd == Cmd.CONTROL || msg.cmd == Cmd.CONTROL_NEW
                 when (version) {
+                    ProtocolVersion.V31 -> if (hasHeader) {
+                        p = TuyaCrypto.ecbDecrypt(key, java.util.Base64.getDecoder().decode(p.copyOfRange(19, p.size)))
+                    } else {
+                        // wie eine echte 3.1-Lampe: verschlüsselte (3.3-)Abfragen versteht sie nicht
+                        check(p.firstOrNull() == '{'.code.toByte())
+                    }
                     ProtocolVersion.V33 -> { if (hasHeader) p = p.copyOfRange(15, p.size); p = TuyaCrypto.ecbDecrypt(key, p) }
                     ProtocolVersion.V34 -> { p = TuyaCrypto.ecbDecrypt(key, p); if (hasHeader) p = p.copyOfRange(15, p.size) }
                     ProtocolVersion.V35 -> if (hasHeader) p = p.copyOfRange(15, p.size)
@@ -90,18 +98,27 @@ class FakeDeviceTest {
                         else TuyaCrypto.gcmEncrypt(realKey, localNonce.copyOfRange(0, 12), null, x).copyOfRange(0, 16)
                     }
                     Cmd.DP_QUERY, Cmd.DP_QUERY_NEW ->
-                        reply(msg.cmd, buildJsonObject { put("devId", "x"); put("dps", JsonObject(dps)) }.toString().toByteArray())
+                        reply(msg.cmd, buildJsonObject { put("devId", deviceId); put("dps", JsonObject(dps)) }.toString().toByteArray())
                     Cmd.CONTROL, Cmd.CONTROL_NEW -> {
                         val o = Json.parseToJsonElement(p.decodeToString()).jsonObject
                         val set = TuyaClient.extractDps(o)!!
                         dps.putAll(set)
-                        reply(msg.cmd, ByteArray(0).let { if (version == ProtocolVersion.V33) it else "{}".toByteArray() })
-                        val upd = if (version == ProtocolVersion.V33) buildJsonObject { put("dps", set) }
+                        val old = version == ProtocolVersion.V31 || version == ProtocolVersion.V33
+                        reply(msg.cmd, ByteArray(0).let { if (old) it else "{}".toByteArray() })
+                        val upd = if (old) buildJsonObject { put("dps", set) }
                         else buildJsonObject { put("protocol", 4); put("data", buildJsonObject { put("dps", set) }) }
                         reply(Cmd.STATUS, upd.toString().toByteArray(), withHeader = true)
                     }
                 }
             }
+        }
+
+        private fun encode31(payload: ByteArray): ByteArray {
+            val b64 = java.util.Base64.getEncoder().encode(TuyaCrypto.ecbEncrypt(realKey, payload))
+            val md5 = java.security.MessageDigest.getInstance("MD5")
+                .digest("data=".toByteArray() + b64 + "||lpv=3.1||".toByteArray() + realKey)
+                .joinToString("") { "%02x".format(it) }.substring(8, 24)
+            return "3.1".toByteArray() + md5.toByteArray() + b64
         }
 
         override fun close() = server.close()
@@ -137,10 +154,12 @@ class FakeDeviceTest {
         }
     }
 
+    @Test fun quickToggle31() = quickToggle(ProtocolVersion.V31)
     @Test fun quickToggle33() = quickToggle(ProtocolVersion.V33)
     @Test fun quickToggle34() = quickToggle(ProtocolVersion.V34)
     @Test fun quickToggle35() = quickToggle(ProtocolVersion.V35)
 
+    @Test fun protocol31() = roundTrip(ProtocolVersion.V31)
     @Test fun protocol33() = roundTrip(ProtocolVersion.V33)
     @Test fun protocol34() = roundTrip(ProtocolVersion.V34)
     @Test fun protocol35() = roundTrip(ProtocolVersion.V35)

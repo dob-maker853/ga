@@ -103,7 +103,14 @@ Das beseitigt die häufigste Ursache überhaupt.
 | *Keine Antwort …* | Lampe hängt oder WLAN gestört. Die App versucht es automatisch weiter |
 | *Verbindung abgelehnt …* | Viele Tuya-Lampen erlauben nur **eine** lokale Verbindung gleichzeitig. Tuya-App oder Home Assistant trennen |
 | *… akzeptiert den Local Key nicht mehr* | Lampe wurde neu gekoppelt: `devices.json` neu erzeugen und importieren (überschreibt nur die Schlüssel) |
+| *Lampe ist im WLAN, nimmt aber keine Verbindung an* / Verbindungsprüfung: „keine Antwort“ bei allen Versionen | Andere App verbunden, **oder** frisch gekoppelte Lampe braucht einmal Cloud-Kontakt: in der FRITZ!Box die Sperre für diese Lampe ein paar Minuten aufheben, Lampe aus- und einschalten, wieder sperren. Danach läuft sie auch gesperrt (beobachtet, Ursache nicht dokumentiert). Neue Lampen nach dem Koppeln am besten einige Minuten online lassen, bevor man sie sperrt. |
+| Lampe zeigt „Aus – ohne Strom“ | Lampe ist am Lichtschalter aus oder nicht im WLAN. Nach dem Einschalten verbindet sich die App innerhalb von etwa 30 s von selbst. |
 | Suche findet nichts | Handy und Lampen müssen im selben Netz sein; manche Router oder Gastnetze blockieren Broadcasts. IP dann von Hand eintragen |
+
+## Version
+
+Die Versionsnummer steht unten in der Lampenliste, z. B. „1.0.63 (7fa70b6)“. Die letzte Zahl ist die
+fortlaufende Build-Nummer von GitHub Actions, in Klammern der Code-Stand (Commit).
 
 ## Aufbau
 
@@ -119,8 +126,8 @@ tuya/   reine Kotlin-Bibliothek (ohne Android) – lokales Tuya-Protokoll
 licht/  Android-App (Jetpack Compose)
 ```
 
-Unterstützt werden die Protokollversionen **3.3, 3.4 und 3.5**, also praktisch alle Lampen
-der letzten Jahre. Das sehr alte Protokoll 3.1 fehlt.
+Unterstützt werden die Protokollversionen **3.1, 3.3, 3.4 und 3.5**. 3.1 nutzen ältere Lampen
+(oft erkennbar an 20-stelligen, mit Ziffern beginnenden Geräte-IDs).
 
 Die Protokolldetails folgen der Referenzimplementierung tinytuya. Die Tests (`./gradlew :tuya:test`)
 prüfen die Bibliothek gegen Testvektoren, die mit tinytuya 1.22.0 erzeugt wurden, und gegen eine

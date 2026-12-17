@@ -93,6 +93,14 @@ class LanScanner(private val context: Context) {
         }
     }
 
+    /** Alle Adressen des Heimnetzes (für die gründliche Suche), ohne die eigene. */
+    fun subnetHosts(): List<String> {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val lp = cm.getLinkProperties(cm.activeNetwork) ?: return emptyList()
+        val la = lp.linkAddresses.firstOrNull { it.address is Inet4Address } ?: return emptyList()
+        return de.lichtlokal.tuya.ForceScan.subnetHosts(la.address.hostAddress ?: return emptyList(), la.prefixLength)
+    }
+
     /** Eigene IPv4-Adresse und Broadcast-Adresse des aktiven Netzes. */
     private fun localAddresses(): Pair<String?, InetAddress?> {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

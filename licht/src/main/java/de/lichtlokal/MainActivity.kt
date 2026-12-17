@@ -44,11 +44,21 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.lichtlokal.tuya.BulbCodec
+import de.lichtlokal.tuya.Diagnosis
 import de.lichtlokal.tuya.BulbState
 import de.lichtlokal.tuya.DiscoveredDevice
 import de.lichtlokal.tuya.Kelvin
 import de.lichtlokal.tuya.LightMode
 import kotlin.math.roundToInt
+
+/** Versionsnummer der installierten App, z. B. „1.0.63 (7fa70b6)“. */
+@Composable
+fun appVersion(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,7 +99,11 @@ fun App(vm: LightsViewModel = viewModel()) {
         LogScreen(vm.log, onBack = { showLog = false })
     } else if (open != null) {
         BackHandler { openId = null }
-        DetailScreen(open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) })
+        DetailScreen(
+            open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) },
+            onDiagnose = { done -> vm.diagnose(open, done) },
+            onApplyVersion = { v -> vm.save(open.copy(version = v), open.id) },
+        )
     } else {
         ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true }, onCloud = { showCloud = true })
     }
@@ -197,6 +211,15 @@ private fun ListScreen(
                 }
                 items(unknown, key = { "u" + it.id }) { d -> UnknownCard(d) { onEdit(EditRequest(Lamp(d.id, "", "", d.ip, d.version), true)) } }
             }
+            item {
+                Text(
+                    "Licht lokal · Version ${appVersion()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
             item { Spacer(Modifier.height(72.dp)) }
         }
     }
@@ -232,9 +255,12 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                 Text(lamp.name.ifBlank { lamp.id }, style = MaterialTheme.typography.titleMedium)
                 // Einzelne Aussetzer (Lampe startet neu, Verbindung zurückgesetzt) behebt die App selbst –
                 // erst nach mehreren Fehlversuchen in Folge wird der Fehler rot angezeigt.
-                val transient = ui.error != null && ui.failures in 1..2
+                // Ohne Strom (am Lichtschalter aus) ist kein Fehler, sondern einfach „aus“.
+                val offline = ui.error != null && ui.offline
+                val transient = ui.error != null && !offline && ui.failures in 1..2
                 Text(
                     when {
+                        offline -> "Aus – ohne Strom (Lichtschalter?)"
                         transient -> "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …"
                         ui.error != null -> ui.error!!
                         st == null -> if (ui.loading) "Verbinde …" else "Status unbekannt"
@@ -244,11 +270,11 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                             if (st.hasTemperature) " · ${Kelvin.fromWarmth(st.warmth, lamp.kelvinMin, lamp.kelvinMax)} K" else ""
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (ui.error != null && !transient) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (ui.error != null && !transient && !offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                 )
             }
-            if (ui.error != null && st == null) {
+            if (ui.error != null && st == null && !ui.offline) {
                 IconButton(onClick = { controller.refresh() }) { Icon(Icons.Filled.Refresh, "Erneut versuchen") }
             } else {
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
@@ -304,8 +330,14 @@ private fun lerp(a: Color, b: Color, t: Float) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> Unit, onEdit: () -> Unit) {
+private fun DetailScreen(
+    lamp: Lamp, controller: LampController, onBack: () -> Unit, onEdit: () -> Unit,
+    onDiagnose: ((Diagnosis.Result?) -> Unit) -> Unit, onApplyVersion: (String) -> Unit,
+) {
     val ui by controller.ui.collectAsStateWithLifecycle()
+    var diagnosing by remember { mutableStateOf(false) }
+    var diagnosis by remember { mutableStateOf<Diagnosis.Result?>(null) }
+    var diagnosisFailed by remember { mutableStateOf(false) }
     val st = ui.state
     var tab by rememberSaveable(lamp.id) { mutableStateOf<LightMode?>(null) }
     val mode = tab ?: if (st?.mode == LightMode.COLOUR) LightMode.COLOUR else LightMode.WHITE
@@ -332,14 +364,22 @@ private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> U
                 LightDot(st, lamp, 72)
                 Spacer(Modifier.width(20.dp))
                 Text(
-                    if (st == null) (if (ui.loading) "Verbinde …" else "Keine Verbindung") else if (st.on) "An" else "Aus",
+                    if (ui.error != null && ui.offline) "Aus (ohne Strom)"
+                    else if (st == null) (if (ui.loading) "Verbinde …" else "Keine Verbindung") else if (st.on) "An" else "Aus",
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f),
                 )
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
             }
 
-            if (ui.error != null && ui.failures in 1..2) {
+            if (ui.error != null && ui.offline) {
+                Text(
+                    "Die Lampe ist nicht erreichbar – vermutlich am Lichtschalter ausgeschaltet. Sobald sie wieder " +
+                        "Strom hat, verbindet sich die App von selbst (innerhalb von etwa 30 Sekunden).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (ui.error != null && ui.failures in 1..2) {
                 Text(
                     "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …",
                     style = MaterialTheme.typography.bodySmall,
@@ -351,6 +391,18 @@ private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> U
                         Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer)
                         TextButton(onClick = { controller.refresh() }) { Text("Erneut") }
                     }
+                }
+                OutlinedButton(
+                    enabled = !diagnosing && lamp.ip.isNotBlank(),
+                    onClick = {
+                        diagnosing = true
+                        onDiagnose { r -> diagnosing = false; diagnosis = r; diagnosisFailed = r == null }
+                    },
+                ) {
+                    if (diagnosing) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp)); Text("Prüfe … (bis zu 1 Minute)")
+                    } else Text("Verbindung prüfen")
                 }
             }
 
@@ -371,9 +423,41 @@ private fun DetailScreen(lamp: Lamp, controller: LampController, onBack: () -> U
             else ColourControls(st, controller)
         }
     }
+    diagnosis?.let { DiagnosisDialog(it, onApply = onApplyVersion, onDismiss = { diagnosis = null }) }
+    if (diagnosisFailed) {
+        AlertDialog(
+            onDismissRequest = { diagnosisFailed = false },
+            title = { Text("Verbindung prüfen") },
+            text = { Text("Prüfung nicht möglich – ist eine IP-Adresse eingetragen und das Handy im Heimnetz?") },
+            confirmButton = { TextButton(onClick = { diagnosisFailed = false }) { Text("OK") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosisDialog(r: Diagnosis.Result, onApply: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Verbindung prüfen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.summary)
+                if (r.portOpen) {
+                    Text("Ergebnis je Protokollversion an ${r.host}:", style = MaterialTheme.typography.labelLarge)
+                    r.perVersion.forEach { (v, s) -> Text("${v.text}: $s", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = {
+            val v = r.workingVersion
+            if (v != null) TextButton(onClick = { onApply(v.text); onDismiss() }) { Text("${v.text} übernehmen") }
+            else TextButton(onClick = onDismiss) { Text("OK") }
+        },
+        dismissButton = { if (r.workingVersion != null) TextButton(onClick = onDismiss) { Text("Schließen") } },
+    )
+}
+
 @Composable
 private fun WhiteControls(lamp: Lamp, st: BulbState, c: LampController) {
     SectionLabel("Helligkeit", "${(st.brightness * 100).roundToInt()} %")
@@ -508,7 +592,7 @@ private fun EditDialog(
                 )
                 Text("Protokollversion", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("3.3", "3.4", "3.5").forEach { v ->
+                    listOf("3.1", "3.3", "3.4", "3.5").forEach { v ->
                         FilterChip(selected = version == v, onClick = { version = v }, label = { Text(v) })
                     }
                 }

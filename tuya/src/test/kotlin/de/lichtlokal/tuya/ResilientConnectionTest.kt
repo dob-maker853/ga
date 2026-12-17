@@ -91,6 +91,20 @@ class ResilientConnectionTest {
         }
     }
 
+    /** Stromlos (meldet sich nicht) vs. im WLAN, aber Port zu – die App zeigt das erste als „Aus“. */
+    @Test fun poweredOffIsDistinguishedFromBlocked() {
+        val dead = deadPort()
+        val off = assertFailsWith<DeviceUnreachableException> {
+            conn(Endpoint("127.0.0.1", ProtocolVersion.V33), dead, null, mutableListOf()).use { c -> c.run { it.status() } }
+        }
+        assertEquals(false, off.lampSeen)
+        val blocked = assertFailsWith<DeviceUnreachableException> {
+            conn(Endpoint("127.0.0.1", ProtocolVersion.V33), dead, DiscoveredDevice("bf00", "127.0.0.1", "3.3", null), mutableListOf())
+                .use { c -> c.run { it.status() } }
+        }
+        assertEquals(true, blocked.lampSeen)
+    }
+
     @Test fun lampGoneIsReportedAsUnreachable() {
         val events = mutableListOf<ConnectionEvent>()
         conn(Endpoint("127.0.0.1", ProtocolVersion.V33), deadPort(), null, events).use { c ->
