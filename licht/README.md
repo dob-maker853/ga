@@ -61,13 +61,36 @@ Alternativ lassen sich Lampen über **+** von Hand eintragen.
   Kelvin-Anzeige rechnet mit dem hier hinterlegten Bereich (Standard 2700–6500 K, steht meist
   auf der Verpackung).
 
+## Stabile Verbindungen
+
+Die App repariert abgebrochene Verbindungen selbst. Man muss nie „neu verbinden“ oder Lampen neu einrichten,
+außer wenn sich der Local Key wirklich geändert hat.
+
+| Ursache | Was die App tut |
+|---|---|
+| Lampe hat eine offene Verbindung still geschlossen (Leerlauf, Neustart) | sofort neu verbinden, unbemerkt |
+| Router hat der Lampe eine neue IP gegeben (DHCP) | Lampe per UDP-Broadcast suchen, neue IP übernehmen und speichern |
+| Firmware-Update hat die Protokollversion geändert (z. B. 3.3 → 3.5) | andere Versionen probieren, passende übernehmen und speichern |
+| Lampe war stromlos oder hing | solange die App offen ist, automatisch neu versuchen (15 s bis 2 min Abstand) |
+| andere App hält die (einzige) lokale Verbindung | wird als solche gemeldet |
+| Local Key geändert (Lampe neu gekoppelt) | klar benennen: `devices.json` neu erzeugen und importieren |
+
+**Verbindungsprotokoll** (⋮ → Verbindungsprotokoll): Hier steht dauerhaft, aber nur auf dem Handy, *warum*
+eine Verbindung abgebrochen ist, mit einer Übersicht über 30 Tage. So lässt sich nachprüfen, ob Abbrüche
+technische Gründe haben oder ob sich Schlüssel ändern. Nach allem, was dokumentiert ist, ändert sich der
+Local Key nur beim Neukoppeln über die Tuya-Cloud (tinytuya-README, tuya-local-README), nicht nach Zeit.
+
+**Empfehlung:** Im Router für jede Lampe eine feste IP-Adresse reservieren (FRITZ!Box: *Heimnetz →
+Netzwerk → Gerät bearbeiten → „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“*).
+Das beseitigt die häufigste Ursache überhaupt.
+
 ## Fehlersuche
 
 | Meldung | Ursache / Abhilfe |
 |---|---|
-| *Keine Antwort …* | Lampe stromlos, IP geändert (Lupe antippen) oder Local Key bzw. Protokollversion falsch |
+| *Keine Antwort …* | Lampe hängt oder WLAN gestört. Die App versucht es automatisch weiter |
 | *Verbindung abgelehnt …* | Viele Tuya-Lampen erlauben nur **eine** lokale Verbindung gleichzeitig. Tuya-App oder Home Assistant trennen |
-| *Schlüsselaushandlung fehlgeschlagen* | Local Key falsch (Lampe neu gekoppelt?) oder falsche Version (3.4 vs. 3.5) |
+| *… akzeptiert den Local Key nicht mehr* | Lampe wurde neu gekoppelt: `devices.json` neu erzeugen und importieren (überschreibt nur die Schlüssel) |
 | Suche findet nichts | Handy und Lampen müssen im selben Netz sein; manche Router oder Gastnetze blockieren Broadcasts. IP dann von Hand eintragen |
 
 ## Aufbau
@@ -79,6 +102,7 @@ tuya/   reine Kotlin-Bibliothek (ohne Android) – lokales Tuya-Protokoll
         TuyaClient   TCP-Verbindung, Sitzungsschlüssel (3.4/3.5), Status lesen/setzen
         Bulb         Datenpunkte der Lampen (Typ A/B/C), Farb-/Kelvin-Umrechnung
         Discovery    UDP-Broadcasts der Geräte, Import von devices.json
+        ResilientConnection  Selbstheilung: tote Verbindung, neue IP, neue Version, Schlüsselprüfung
 licht/  Android-App (Jetpack Compose)
 ```
 
@@ -94,6 +118,8 @@ die simulierte Lampe ebenfalls korrekt steuert.
 
 * J. Cox u. a.: *tinytuya – Python module to interface with Tuya WiFi smart devices*,
   <https://github.com/jasonacox/tinytuya> (Protokoll, Datenpunkte, Setup-Wizard)
+* make-all: *tuya-local* (Home-Assistant-Integration), Hinweise zu Schlüsselwechsel beim Koppeln und
+  zur Beschränkung auf eine lokale Verbindung, <https://github.com/make-all/tuya-local>
 * J. Ren, D. J. Dubois, D. Choffnes, A. M. Mandalari, R. Kolcun, H. Haddadi:
   *Information Exposure From Consumer IoT Devices: A Multidimensional, Network-Informed
   Measurement Approach.* ACM Internet Measurement Conference (IMC) 2019,

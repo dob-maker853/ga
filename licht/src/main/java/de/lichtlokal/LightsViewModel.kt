@@ -7,6 +7,11 @@ import androidx.lifecycle.viewModelScope
 import de.lichtlokal.tuya.DeviceImport
 import de.lichtlokal.tuya.DiscoveredDevice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -17,6 +22,7 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     private val store = LampStore(app)
     private val scanner = LanScanner(app)
     private val controllers = linkedMapOf<String, LampController>()
+    val log = ConnectionLog(app)
 
     private val _lamps = MutableStateFlow(store.load())
     val lamps: StateFlow<List<Lamp>> = _lamps
@@ -38,7 +44,74 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun controller(lamp: Lamp): LampController =
-        controllers.getOrPut(lamp.id) { LampController(lamp, viewModelScope) }
+        controllers.getOrPut(lamp.id) {
+            LampController(lamp, viewModelScope, locate = ::locateBlocking, onLampChanged = ::persistQuiet, log = log)
+        }
+
+    // ------------------------------------------------------------ Lampen im WLAN wiederfinden
+
+    /** Es darf immer nur eine Suche laufen (sie belegt die UDP-Ports). */
+    private val scanMutex = Mutex()
+    @Volatile private var lastScan: Pair<Long, List<DiscoveredDevice>> = 0L to emptyList()
+
+    private suspend fun runScan(untilId: String?): List<DiscoveredDevice> = scanMutex.withLock {
+        val found = scanner.scan(if (untilId != null) 6000 else 7000, untilId)
+        lastScan = System.currentTimeMillis() to (found + lastScan.second.filter { o -> found.none { it.id == o.id } })
+        found
+    }
+
+    /** Findet eine Lampe im WLAN; nutzt eine höchstens 20 s alte Suche, statt erneut zu suchen. */
+    private fun locateBlocking(id: String): DiscoveredDevice? = runBlocking {
+        val (time, cached) = lastScan
+        if (System.currentTimeMillis() - time < 20_000) {
+            cached.firstOrNull { it.id == id }?.let { return@runBlocking it }
+            return@runBlocking null
+        }
+        runScan(untilId = id).firstOrNull { it.id == id }
+    }
+
+    /** Von der Selbstheilung gefundene neue IP/Version speichern, ohne die Verbindung anzufassen. */
+    @Synchronized
+    private fun persistQuiet(lamp: Lamp) {
+        persist(_lamps.value.map { if (it.id == lamp.id) it.copy(ip = lamp.ip, version = lamp.version) else it })
+    }
+
+    // ------------------------------------------------------------ Wächter
+
+    private var watchJob: Job? = null
+    private val lastAttempt = mutableMapOf<String, Long>()
+
+    /**
+     * Solange die App sichtbar ist: alle 15 s prüfen. Gestörte Lampen werden mit wachsendem
+     * Abstand (15 s … 2 min) automatisch neu verbunden, intakte etwa einmal pro Minute abgeglichen.
+     * Man muss also nie selbst „neu verbinden“.
+     */
+    fun startWatching() {
+        if (watchJob?.isActive == true) return
+        watchJob = viewModelScope.launch {
+            while (true) {
+                delay(15_000)
+                val now = System.currentTimeMillis()
+                _lamps.value.forEach { lamp ->
+                    val c = controller(lamp)
+                    val ui = c.ui.value
+                    if (ui.loading) return@forEach
+                    val due = if (ui.error != null || ui.state == null) {
+                        val backoff = (15_000L shl (ui.failures - 1).coerceIn(0, 3)).coerceAtMost(120_000L)
+                        now - (lastAttempt[lamp.id] ?: 0L) >= backoff
+                    } else {
+                        now - ui.lastOk >= 60_000L
+                    }
+                    if (due) {
+                        lastAttempt[lamp.id] = now
+                        c.refresh(silent = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopWatching() { watchJob?.cancel(); watchJob = null }
 
     fun refreshAll() = _lamps.value.forEach { controller(it).refresh() }
 
@@ -65,7 +138,7 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _scanning.value = true
             try {
-                val found = scanner.scan()
+                val found = runScan(untilId = null)
                 val known = _lamps.value.associateBy { it.id }
                 var updated = 0
                 val list = _lamps.value.map { lamp ->

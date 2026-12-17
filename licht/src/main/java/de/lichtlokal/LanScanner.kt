@@ -16,6 +16,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Sucht Tuya-Geräte im WLAN: lauscht auf die UDP-Broadcasts der Geräte (Ports 6666/6667/7000)
@@ -23,7 +24,11 @@ import java.net.SocketTimeoutException
  */
 class LanScanner(private val context: Context) {
 
-    suspend fun scan(durationMs: Long = 7000): List<DiscoveredDevice> = withContext(Dispatchers.IO) {
+    /**
+     * @param untilId falls gesetzt, endet die Suche, sobald sich dieses Gerät gemeldet hat
+     */
+    suspend fun scan(durationMs: Long = 7000, untilId: String? = null): List<DiscoveredDevice> = withContext(Dispatchers.IO) {
+        val done = AtomicBoolean(false)
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         // Ohne MulticastLock verwerfen viele Android-Geräte eingehende Broadcasts, um Strom zu sparen.
         val lock = wifi.createMulticastLock("licht-lokal-suche").apply { setReferenceCounted(false); acquire() }
@@ -33,7 +38,7 @@ class LanScanner(private val context: Context) {
             coroutineScope {
                 Discovery.PORTS.map { port ->
                     async {
-                        runCatching { listen(port, durationMs, if (port == 7000) ownIp to broadcast else null) }
+                        runCatching { listen(port, durationMs, if (port == 7000) ownIp to broadcast else null, untilId, done) }
                             .getOrDefault(emptyList())
                     }
                 }.awaitAll().flatten().forEach { found[it.id] = it }
@@ -44,7 +49,10 @@ class LanScanner(private val context: Context) {
         }
     }
 
-    private fun listen(port: Int, durationMs: Long, request: Pair<String?, InetAddress?>?): List<DiscoveredDevice> {
+    private fun listen(
+        port: Int, durationMs: Long, request: Pair<String?, InetAddress?>?,
+        untilId: String?, done: AtomicBoolean,
+    ): List<DiscoveredDevice> {
         val result = mutableListOf<DiscoveredDevice>()
         DatagramSocket(null).use { sock ->
             sock.reuseAddress = true
@@ -55,12 +63,13 @@ class LanScanner(private val context: Context) {
             val buf = ByteArray(2048)
             while (true) {
                 val now = System.currentTimeMillis()
-                if (now >= end) break
+                if (now >= end || done.get()) break
                 if (request != null && now >= nextRequest) {
                     sendRequest(sock, request.first, request.second)
                     nextRequest = now + 2000
                 }
-                sock.soTimeout = (minOf(end, if (request != null) nextRequest else end) - now).toInt().coerceAtLeast(1)
+                // kurze Wartezeit, damit ein Ende der Suche (done) schnell bemerkt wird
+                sock.soTimeout = minOf(300L, minOf(end, if (request != null) nextRequest else end) - now).toInt().coerceAtLeast(1)
                 val pkt = DatagramPacket(buf, buf.size)
                 try {
                     sock.receive(pkt)
@@ -70,6 +79,7 @@ class LanScanner(private val context: Context) {
                 Discovery.parse(buf.copyOf(pkt.length))?.let { d ->
                     // Absenderadresse ist verlässlicher als die IP im Paket (z. B. nach DHCP-Wechsel)
                     result += d.copy(ip = pkt.address?.hostAddress ?: d.ip)
+                    if (d.id == untilId) done.set(true)
                 }
             }
         }

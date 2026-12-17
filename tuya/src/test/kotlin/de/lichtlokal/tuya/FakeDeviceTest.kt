@@ -19,7 +19,7 @@ class FakeDeviceTest {
     private val localKey = "0123456789abcdef"
 
     internal class FakeBulb(val version: ProtocolVersion, keyStr: String, port: Int = 0) : AutoCloseable {
-        val server = ServerSocket(port)
+        val server = ServerSocket(port, 50, java.net.InetAddress.getByName("127.0.0.1"))
         val realKey = keyStr.toByteArray()
         val dps = linkedMapOf<String, JsonElement>(
             "20" to JsonPrimitive(false), "21" to JsonPrimitive("white"),
@@ -28,9 +28,14 @@ class FakeDeviceTest {
 
         init { thread(isDaemon = true) { runCatching { serve() } } }
 
+        @Volatile private var current: java.net.Socket? = null
+
         private fun serve() {
-            while (!server.isClosed) runCatching { server.accept().use { handle(it) } }
+            while (!server.isClosed) runCatching { server.accept().use { current = it; handle(it) } }
         }
+
+        /** Simuliert, dass die Lampe offene Verbindungen schließt (Neustart, Leerlauf). */
+        fun dropConnections() { runCatching { current?.close() } }
 
         private fun handle(s: java.net.Socket) {
             val inp = DataInputStream(s.getInputStream()); val out = s.getOutputStream()

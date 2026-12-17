@@ -67,7 +67,11 @@ class TuyaClient(
         val s = Socket()
         try {
             s.tcpNoDelay = true
-            s.connect(InetSocketAddress(host, port), timeoutMs)
+            try {
+                s.connect(InetSocketAddress(host, port), timeoutMs)
+            } catch (e: IOException) {
+                throw DeviceUnreachableException(host, e)
+            }
             s.soTimeout = timeoutMs
             socket = s; input = s.getInputStream(); output = s.getOutputStream()
             seq = 1; key = realKey; pending = ByteArray(0)
@@ -179,13 +183,13 @@ class TuyaClient(
             p = try {
                 TuyaCrypto.ecbDecrypt(realKey, p)
             } catch (e: Exception) {
-                throw TuyaProtocolException("Schlüsselaushandlung fehlgeschlagen – Local Key falsch?", e)
+                throw KeyMismatchException("Schlüsselaushandlung fehlgeschlagen – Local Key falsch?", e)
             }
         }
         if (p.size < 48) throw TuyaProtocolException("Schlüsselaushandlung: Antwort zu kurz")
         val remoteNonce = p.copyOfRange(0, 16)
         if (!TuyaCrypto.hmacSha256(realKey, localNonce).contentEquals(p.copyOfRange(16, 48))) {
-            throw TuyaProtocolException("Schlüsselaushandlung fehlgeschlagen – Local Key falsch?")
+            throw KeyMismatchException("Schlüsselaushandlung fehlgeschlagen – Local Key falsch?")
         }
         send(Cmd.SESS_KEY_NEG_FINISH, TuyaCrypto.hmacSha256(realKey, remoteNonce))
         val xored = ByteArray(16) { (localNonce[it].toInt() xor remoteNonce[it].toInt()).toByte() }
@@ -236,7 +240,7 @@ class TuyaClient(
         data = readAtLeast(total, deadline)
         pending = data.copyOfRange(total, data.size)
         val msg = TuyaFrame.unpack(data.copyOfRange(0, total), if (version == ProtocolVersion.V33) null else key)
-        if (!msg.checksumOk) throw TuyaProtocolException("Prüfsumme der Antwort falsch – Local Key falsch?")
+        if (!msg.checksumOk) throw KeyMismatchException("Prüfsumme der Antwort falsch – Local Key falsch?")
         return msg
     }
 
@@ -273,11 +277,11 @@ class TuyaClient(
         when (version) {
             ProtocolVersion.V33 -> {
                 if (startsWithVersion(p)) p = p.copyOfRange(15, p.size)
-                if (p.isNotEmpty() && p[0] != '{'.code.toByte()) p = TuyaCrypto.ecbDecrypt(key, p)
+                if (p.isNotEmpty() && p[0] != '{'.code.toByte()) p = decryptOrMismatch(p)
                 if (startsWithVersion(p)) p = p.copyOfRange(15, p.size)
             }
             ProtocolVersion.V34 -> {
-                p = TuyaCrypto.ecbDecrypt(key, p)
+                p = decryptOrMismatch(p)
                 if (startsWithVersion(p)) p = p.copyOfRange(15, p.size)
             }
             ProtocolVersion.V35 -> if (startsWithVersion(p)) p = p.copyOfRange(15, p.size)
@@ -286,6 +290,12 @@ class TuyaClient(
         if ("data unvalid" in text) throw DataUnvalid()
         if (text.isBlank()) return null
         return runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+    }
+
+    private fun decryptOrMismatch(p: ByteArray): ByteArray = try {
+        TuyaCrypto.ecbDecrypt(key, p)
+    } catch (e: IllegalArgumentException) {
+        throw KeyMismatchException("Antwort lässt sich nicht entschlüsseln – Local Key falsch?", e)
     }
 
     private fun startsWithVersion(p: ByteArray) =

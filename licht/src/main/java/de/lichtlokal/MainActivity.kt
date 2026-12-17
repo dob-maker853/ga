@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.lichtlokal.tuya.BulbCodec
@@ -70,13 +71,23 @@ fun App(vm: LightsViewModel = viewModel()) {
     val lamps by vm.lamps.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var edit by remember { mutableStateOf<EditRequest?>(null) }
+    var showLog by rememberSaveable { mutableStateOf(false) }
     val open = lamps.firstOrNull { it.id == openId }
 
-    if (open != null) {
+    // Selbstheilung im Hintergrund, solange die App sichtbar ist
+    LifecycleStartEffect(vm) {
+        vm.startWatching()
+        onStopOrDispose { vm.stopWatching() }
+    }
+
+    if (showLog) {
+        BackHandler { showLog = false }
+        LogScreen(vm.log, onBack = { showLog = false })
+    } else if (open != null) {
         BackHandler { openId = null }
         DetailScreen(open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) })
     } else {
-        ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it })
+        ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true })
     }
 
     edit?.let { req ->
@@ -99,6 +110,7 @@ private fun ListScreen(
     lamps: List<Lamp>,
     onOpen: (Lamp) -> Unit,
     onEdit: (EditRequest) -> Unit,
+    onLog: () -> Unit,
 ) {
     val unknown by vm.unknown.collectAsStateWithLifecycle()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
@@ -134,6 +146,7 @@ private fun ListScreen(
                             menu = false; onEdit(EditRequest(Lamp("", "", ""), true))
                         })
                         DropdownMenuItem(text = { Text("Status aktualisieren") }, onClick = { menu = false; vm.refreshAll() })
+                        DropdownMenuItem(text = { Text("Verbindungsprotokoll") }, onClick = { menu = false; onLog() })
                         DropdownMenuItem(text = { Text("Hilfe: Local Key") }, onClick = { menu = false; help = true })
                     }
                 },

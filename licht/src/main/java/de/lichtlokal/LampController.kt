@@ -3,8 +3,13 @@ package de.lichtlokal
 import de.lichtlokal.tuya.BulbCodec
 import de.lichtlokal.tuya.BulbScheme
 import de.lichtlokal.tuya.BulbState
+import de.lichtlokal.tuya.DeviceUnreachableException
+import de.lichtlokal.tuya.DiscoveredDevice
+import de.lichtlokal.tuya.Endpoint
+import de.lichtlokal.tuya.KeyMismatchException
 import de.lichtlokal.tuya.LightMode
 import de.lichtlokal.tuya.ProtocolVersion
+import de.lichtlokal.tuya.ResilientConnection
 import de.lichtlokal.tuya.TuyaClient
 import de.lichtlokal.tuya.TuyaProtocolException
 import kotlinx.coroutines.CoroutineScope
@@ -16,57 +21,92 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
-import java.io.IOException
 import java.net.SocketTimeoutException
 
 data class LampUi(
     val state: BulbState? = null,
     val loading: Boolean = false,
     val error: String? = null,
+    /** Zeitpunkt der letzten erfolgreichen Kommunikation (ms) */
+    val lastOk: Long = 0,
+    /** Fehlversuche in Folge – steuert, wie oft automatisch neu versucht wird */
+    val failures: Int = 0,
 )
 
 /**
  * Steuert eine Lampe. Befehle werden in einem „konfliierenden“ Kanal gesammelt: Beim Ziehen eines
  * Schiebereglers geht immer nur der jeweils neueste Wert an die Lampe, sobald sie den vorigen
- * bestätigt hat. So wird die Lampe nicht überflutet und reagiert trotzdem flüssig.
+ * bestätigt hat. Verbindungsprobleme (tote Verbindung, neue IP, neue Protokollversion) behebt
+ * [ResilientConnection] selbstständig.
  */
-class LampController(lamp: Lamp, private val scope: CoroutineScope) {
+class LampController(
+    lamp: Lamp,
+    private val scope: CoroutineScope,
+    /** Sucht die Lampe im WLAN (blockierend) */
+    private val locate: (String) -> DiscoveredDevice?,
+    /** Neue IP/Version gefunden – soll gespeichert werden */
+    private val onLampChanged: (Lamp) -> Unit,
+    private val log: ConnectionLog,
+) {
     @Volatile var lamp: Lamp = lamp
         private set
 
     private val _ui = MutableStateFlow(LampUi())
     val ui: StateFlow<LampUi> = _ui
 
-    private val mutex = Mutex()
-    private var client: TuyaClient? = null
+    @Volatile private var connection = newConnection(lamp)
     private var scheme: BulbScheme? = null
     private var idleJob: Job? = null
     private val commands = Channel<Map<String, JsonElement>>(Channel.CONFLATED)
     private val worker = scope.launch(Dispatchers.IO) { for (dps in commands) runCommand(dps) }
 
+    private fun newConnection(l: Lamp) = ResilientConnection(
+        deviceId = l.id,
+        localKey = l.localKey,
+        endpoint = endpointOf(l),
+        locate = locate,
+        onEndpointChanged = { ep ->
+            val updated = this.lamp.copy(ip = ep.ip, version = ep.version.text)
+            this.lamp = updated
+            onLampChanged(updated)
+        },
+        onEvent = { log.record(this.lamp.id, this.lamp.name, it) },
+    )
+
+    private fun endpointOf(l: Lamp): Endpoint? {
+        if (l.ip.isBlank()) return null
+        return Endpoint(l.ip, ProtocolVersion.parse(l.version) ?: ProtocolVersion.V33)
+    }
+
+    /** Übernimmt geänderte Einstellungen (Bearbeiten-Dialog, Import, Suche). */
     fun update(newLamp: Lamp) {
-        val connectionChanged = newLamp.ip != lamp.ip || newLamp.localKey != lamp.localKey ||
-            newLamp.version != lamp.version || newLamp.id != lamp.id
+        val old = lamp
         lamp = newLamp
-        if (connectionChanged) scope.launch(Dispatchers.IO) {
-            mutex.withLock { client?.close(); client = null }
+        if (newLamp.localKey != old.localKey || newLamp.id != old.id) {
+            val oldConn = connection
+            connection = newConnection(newLamp)
+            scope.launch(Dispatchers.IO) { oldConn.close() }
+            refresh()
+        } else if (newLamp.ip != old.ip || newLamp.version != old.version) {
+            scope.launch(Dispatchers.IO) { connection.setEndpoint(endpointOf(newLamp)) }
             refresh()
         }
     }
 
-    fun refresh() {
+    /** @param silent ohne Ladeanzeige (Hintergrundabgleich) */
+    fun refresh(silent: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            _ui.update { it.copy(loading = true) }
+            if (!silent) _ui.update { it.copy(loading = true) }
             try {
                 val dps = withClient { it.status() }
                 val sch = BulbScheme.detect(dps) ?: throw TuyaProtocolException("Gerät ist offenbar keine Lampe (DPs: ${dps.keys})")
                 scheme = sch
-                _ui.update { LampUi(BulbCodec.parse(sch, dps, it.state ?: BulbState(), full = true)) }
+                _ui.update {
+                    LampUi(BulbCodec.parse(sch, dps, it.state ?: BulbState(), full = true), lastOk = System.currentTimeMillis())
+                }
             } catch (e: Exception) {
-                _ui.update { it.copy(loading = false, error = describe(e)) }
+                _ui.update { it.copy(loading = false, error = describe(e), failures = it.failures + 1) }
             }
         }
     }
@@ -88,64 +128,47 @@ class LampController(lamp: Lamp, private val scope: CoroutineScope) {
         commands.trySend(build(sch))
     }
 
-    private suspend fun runCommand(dps: Map<String, JsonElement>) {
+    private fun runCommand(dps: Map<String, JsonElement>) {
         try {
             val reported = withClient { it.set(dps) }
             val sch = scheme
-            if (sch != null && reported.isNotEmpty()) {
-                _ui.update { ui -> ui.copy(state = ui.state?.let { BulbCodec.parse(sch, reported, it, full = false) }) }
+            _ui.update { ui ->
+                ui.copy(
+                    state = if (sch != null && reported.isNotEmpty()) ui.state?.let { BulbCodec.parse(sch, reported, it, full = false) } else ui.state,
+                    lastOk = System.currentTimeMillis(), failures = 0, error = null,
+                )
             }
         } catch (e: Exception) {
-            _ui.update { it.copy(error = describe(e)) }
+            _ui.update { it.copy(error = describe(e), failures = it.failures + 1) }
         }
     }
 
-    /** Führt [block] mit offener Verbindung aus; bei Verbindungsabbruch genau ein neuer Versuch. */
-    private suspend fun <T> withClient(block: (TuyaClient) -> T): T = mutex.withLock {
+    private fun <T> withClient(block: (TuyaClient) -> T): T {
         idleJob?.cancel()
         try {
-            val c = client ?: newClient().also { client = it }
-            try {
-                block(c)
-            } catch (e: IOException) {
-                // z. B. von der Lampe geschlossene, alte Verbindung: einmal neu verbinden
-                if (e is SocketTimeoutException) throw e
-                c.close()
-                block(c)
-            }
-        } catch (e: Exception) {
-            client?.close(); client = null
-            throw e
+            return connection.run(block)
         } finally {
             scheduleIdleClose()
         }
     }
 
-    private fun newClient(): TuyaClient {
-        val l = lamp
-        if (l.ip.isBlank()) throw IllegalStateException("IP-Adresse unbekannt – bitte „Im WLAN suchen“ ausführen")
-        val v = ProtocolVersion.parse(l.version)
-            ?: throw IllegalStateException("Protokollversion ${l.version} wird nicht unterstützt (3.3, 3.4, 3.5)")
-        return TuyaClient(l.id, l.localKey, l.ip, v)
-    }
-
     /** Viele Tuya-Lampen erlauben nur eine lokale Verbindung – daher nach 10 s Ruhe schließen. */
     private fun scheduleIdleClose() {
+        val conn = connection
         idleJob = scope.launch(Dispatchers.IO) {
             delay(10_000)
-            mutex.withLock { client?.close(); client = null }
+            conn.close()
         }
     }
 
     fun dispose() {
         worker.cancel(); idleJob?.cancel(); commands.close()
-        runCatching { client?.close() }
+        scope.launch(Dispatchers.IO) { connection.close() }
     }
 
     private fun describe(e: Exception): String = when (e) {
-        is SocketTimeoutException -> "Keine Antwort – Lampe aus, IP geändert oder Local Key/Protokollversion falsch?"
-        is java.net.ConnectException -> "Verbindung abgelehnt – ist die Tuya-App gerade mit der Lampe verbunden?"
-        is java.net.NoRouteToHostException -> "Lampe nicht erreichbar – gleiches WLAN?"
+        is KeyMismatchException, is DeviceUnreachableException -> e.message ?: e.toString()
+        is SocketTimeoutException -> "Keine Antwort – Lampe hängt oder Netz gestört; es wird automatisch erneut versucht"
         is IllegalArgumentException, is IllegalStateException, is TuyaProtocolException -> e.message ?: e.toString()
         else -> e.message ?: e.javaClass.simpleName
     }

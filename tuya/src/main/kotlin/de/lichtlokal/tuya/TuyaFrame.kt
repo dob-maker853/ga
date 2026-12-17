@@ -26,7 +26,14 @@ class TuyaMessage(
     val checksumOk: Boolean,
 )
 
-class TuyaProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class TuyaProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** Die Lampe antwortet, aber Prüfsumme/Entschlüsselung passen nicht: Local Key (oder Protokollversion) falsch. */
+class KeyMismatchException(message: String, cause: Throwable? = null) : TuyaProtocolException(message, cause)
+
+/** Unter der Adresse ist kein TCP-Verbindungsaufbau möglich (aus, andere IP, anderes Gerät, Port belegt). */
+class DeviceUnreachableException(val host: String, cause: Throwable) :
+    java.io.IOException("$host nicht erreichbar: ${cause.message ?: cause.javaClass.simpleName}", cause)
 
 /**
  * Rahmenformate:
@@ -128,7 +135,7 @@ object TuyaFrame {
                 val plain = try {
                     TuyaCrypto.gcmDecrypt(key, iv, data.copyOfRange(4, HEADER_6699), enc)
                 } catch (e: Exception) {
-                    throw TuyaProtocolException("GCM-Prüfung fehlgeschlagen – falscher Local Key?", e)
+                    throw KeyMismatchException("GCM-Prüfung fehlgeschlagen – falscher Local Key?", e)
                 }
                 val stripRc = when (hasRetcode) {
                     true -> plain.size >= 4
