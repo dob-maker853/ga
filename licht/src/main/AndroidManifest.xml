@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Nur für TCP/UDP im eigenen WLAN. Die App enthält keinen Code, der Server im Internet anspricht. -->
+    <!-- Für TCP/UDP im eigenen WLAN. Einzige Ausnahme: der vom Nutzer ausdrücklich gestartete, einmalige
+         Abruf der Local Keys über die Tuya-Entwickler-Schnittstelle (TuyaCloudImport). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
