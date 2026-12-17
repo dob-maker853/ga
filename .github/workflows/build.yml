@@ -11,8 +11,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - run: chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - run: chmod +x gradlew && ./gradlew --no-daemon :tuya:test testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: gespraechsanteil-apk
           path: app/build/outputs/apk/release/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: licht-lokal-apk
+          path: licht/build/outputs/apk/release/*.apk

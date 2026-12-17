@@ -1,0 +1,116 @@
+package de.lichtlokal.tuya
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.DataInputStream
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/** Simuliert eine Tuya-Lampe (Serverseite des Protokolls) und prüft den Client dagegen. */
+class FakeDeviceTest {
+    private val localKey = "0123456789abcdef"
+
+    internal class FakeBulb(val version: ProtocolVersion, keyStr: String, port: Int = 0) : AutoCloseable {
+        val server = ServerSocket(port)
+        val realKey = keyStr.toByteArray()
+        val dps = linkedMapOf<String, JsonElement>(
+            "20" to JsonPrimitive(false), "21" to JsonPrimitive("white"),
+            "22" to JsonPrimitive(500), "23" to JsonPrimitive(0), "24" to JsonPrimitive("000003e803e8"),
+        )
+
+        init { thread(isDaemon = true) { runCatching { serve() } } }
+
+        private fun serve() {
+            while (!server.isClosed) runCatching { server.accept().use { handle(it) } }
+        }
+
+        private fun handle(s: java.net.Socket) {
+            val inp = DataInputStream(s.getInputStream()); val out = s.getOutputStream()
+            var key = realKey
+            var seq = 100
+            var localNonce = ByteArray(0)
+            val remoteNonce = TuyaCrypto.randomBytes(16)
+            fun reply(cmd: Int, payload: ByteArray, withHeader: Boolean = false) {
+                val frame = when (version) {
+                    // 3.3: Versionskopf steht unverschlüsselt vor dem Chiffretext
+                    ProtocolVersion.V33 -> TuyaFrame.pack55AA(seq++, cmd, if (payload.isEmpty()) payload else
+                        (if (withHeader) version.header else ByteArray(0)) + TuyaCrypto.ecbEncrypt(key, payload), retcode = 0)
+                    // 3.4/3.5: Versionskopf wird mitverschlüsselt
+                    ProtocolVersion.V34 -> TuyaFrame.pack55AA(seq++, cmd,
+                        TuyaCrypto.ecbEncrypt(key, (if (withHeader) version.header else ByteArray(0)) + payload), hmacKey = key, retcode = 0)
+                    ProtocolVersion.V35 -> TuyaFrame.pack6699(seq++, cmd, (if (withHeader) version.header else ByteArray(0)) + payload, key, retcode = 0)
+                }
+                out.write(frame); out.flush()
+            }
+            while (true) {
+                val head = ByteArray(TuyaFrame.HEADER_6699); inp.readFully(head)
+                val total = TuyaFrame.totalLength(head)
+                val rest = ByteArray(total - head.size); inp.readFully(rest)
+                val msg = TuyaFrame.unpack(head + rest, if (version == ProtocolVersion.V33) null else key, hasRetcode = false)
+                check(msg.checksumOk)
+                var p = msg.payload
+                when (version) {
+                    ProtocolVersion.V33 -> { if (p.size % 16 != 0) p = p.copyOfRange(15, p.size); p = TuyaCrypto.ecbDecrypt(key, p) }
+                    ProtocolVersion.V34 -> { p = TuyaCrypto.ecbDecrypt(key, p); if (p.size >= 15 && p[0] == '3'.code.toByte()) p = p.copyOfRange(15, p.size) }
+                    ProtocolVersion.V35 -> if (p.size >= 15 && p[0] == '3'.code.toByte() && p[1] == '.'.code.toByte()) p = p.copyOfRange(15, p.size)
+                }
+                when (msg.cmd) {
+                    Cmd.SESS_KEY_NEG_START -> { localNonce = p; reply(Cmd.SESS_KEY_NEG_RESP, remoteNonce + TuyaCrypto.hmacSha256(realKey, p)) }
+                    Cmd.SESS_KEY_NEG_FINISH -> {
+                        check(p.contentEquals(TuyaCrypto.hmacSha256(realKey, remoteNonce)))
+                        val x = ByteArray(16) { (localNonce[it].toInt() xor remoteNonce[it].toInt()).toByte() }
+                        key = if (version == ProtocolVersion.V34) TuyaCrypto.ecbEncrypt(realKey, x, pad = false)
+                        else TuyaCrypto.gcmEncrypt(realKey, localNonce.copyOfRange(0, 12), null, x).copyOfRange(0, 16)
+                    }
+                    Cmd.DP_QUERY, Cmd.DP_QUERY_NEW ->
+                        reply(msg.cmd, buildJsonObject { put("devId", "x"); put("dps", JsonObject(dps)) }.toString().toByteArray())
+                    Cmd.CONTROL, Cmd.CONTROL_NEW -> {
+                        val o = Json.parseToJsonElement(p.decodeToString()).jsonObject
+                        val set = TuyaClient.extractDps(o)!!
+                        dps.putAll(set)
+                        reply(msg.cmd, ByteArray(0).let { if (version == ProtocolVersion.V33) it else "{}".toByteArray() })
+                        val upd = if (version == ProtocolVersion.V33) buildJsonObject { put("dps", set) }
+                        else buildJsonObject { put("protocol", 4); put("data", buildJsonObject { put("dps", set) }) }
+                        reply(Cmd.STATUS, upd.toString().toByteArray(), withHeader = true)
+                    }
+                }
+            }
+        }
+
+        override fun close() = server.close()
+    }
+
+    private fun roundTrip(v: ProtocolVersion) = FakeBulb(v, localKey).use { bulb ->
+        TuyaClient("bf00", localKey, "127.0.0.1", v, bulb.server.localPort, 3000).use { c ->
+            val st = c.status()
+            assertEquals(JsonPrimitive(500), st["22"])
+            val scheme = BulbScheme.detect(st)!!
+            c.set(BulbCodec.colour(scheme, 200f, 0.8f, 0.6f))
+            val after = c.status()
+            val parsed = BulbCodec.parse(scheme, after)
+            assertEquals(LightMode.COLOUR, parsed.mode)
+            assertEquals(200f, parsed.hue); assertEquals(0.8f, parsed.saturation)
+            assertEquals(true, parsed.on)
+        }
+    }
+
+    @Test fun protocol33() = roundTrip(ProtocolVersion.V33)
+    @Test fun protocol34() = roundTrip(ProtocolVersion.V34)
+    @Test fun protocol35() = roundTrip(ProtocolVersion.V35)
+
+    @Test fun wrongKeyIsReported() {
+        FakeBulb(ProtocolVersion.V34, localKey).use { bulb ->
+            TuyaClient("bf00", "ffffffffffffffff", "127.0.0.1", ProtocolVersion.V34, bulb.server.localPort, 2000).use { c ->
+                assertFailsWith<TuyaProtocolException> { c.status() }
+            }
+        }
+    }
+}
