@@ -126,6 +126,21 @@ class FritzBoxTest {
         assertFalse(f.log.contains("probe"))
     }
 
+    /** Die FRITZ!Box meldet die Freigabe erst nach kurzer Verzögerung – die App wartet darauf. */
+    @Test fun gateWaitsForDelayedUnblock() {
+        var queries = 0
+        val f = object : HostFilter {
+            var blocked = true
+            override fun setBlocked(ip: String, blocked: Boolean) { this.blocked = blocked }
+            override fun wanAccess(ip: String): WanAccess {
+                queries++
+                return WanAccess(blocked, if (blocked || queries < 3) "denied" else "granted")
+            }
+        }
+        assertEquals("ok", InternetGate(f, sleep = {}).withTemporaryAccess("ip") { "ok" })
+        assertTrue(f.blocked)
+    }
+
     @Test fun gateRecordsOpenUnblocksForCrashSafety() {
         val open = mutableSetOf<String>()
         InternetGate(RecordingFilter(), sleep = {}, onUnblocked = { open += it }, onBlocked = { open -= it })

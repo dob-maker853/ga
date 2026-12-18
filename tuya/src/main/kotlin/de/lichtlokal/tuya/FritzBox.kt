@@ -173,10 +173,17 @@ class InternetGate(
         onUnblocked(ip)
         try {
             filter.setBlocked(ip, false)
-            val state = filter.wanAccess(ip)
+            // Die FRITZ!Box übernimmt die Änderung nicht immer sofort: bis zu 5 s nachfragen.
+            var state = filter.wanAccess(ip)
+            var waited = 0L
+            while (!state.granted && waited < 5000) {
+                sleep(1000); waited += 1000
+                state = filter.wanAccess(ip)
+            }
             if (!state.granted) {
                 throw FritzBoxException(
-                    "Die FRITZ!Box gibt den Internetzugang nicht frei (Zustand: ${state.access ?: "gesperrt"}). " +
+                    "Die FRITZ!Box gibt den Internetzugang nicht frei (Zustand: ${state.access ?: "gesperrt"}, " +
+                        "Gerätesperre ${if (state.disallowed) "an" else "aus"}). " +
                         "Vermutlich ist für die Lampe ein Zugangsprofil „gesperrt“ eingestellt – bitte in der " +
                         "Kindersicherung auf „Standard“ stellen; die App sperrt die Lampe selbst.",
                 )
