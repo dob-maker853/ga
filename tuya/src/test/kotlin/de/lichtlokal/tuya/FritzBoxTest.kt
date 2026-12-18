@@ -144,6 +144,22 @@ class FritzBoxTest {
         assertTrue(f.blocked)
     }
 
+    /** Scheitert das Zurücksperren, bleibt das Ergebnis erhalten und die Freigabe wird als offen gemeldet. */
+    @Test fun failedReblockDoesNotHideSuccess() {
+        var blockAttempts = 0
+        val failed = mutableListOf<String>()
+        val f = object : HostFilter {
+            override fun setBlocked(ip: String, blocked: Boolean) {
+                if (blocked) { blockAttempts++; throw FritzBoxException("FRITZ!Box beschäftigt") }
+            }
+            override fun wanAccess(ip: String) = WanAccess(false, "granted")
+        }
+        val r = InternetGate(f, sleep = {}, onReblockFailed = { ip, _ -> failed += ip }).withTemporaryAccess("ip") { "antwortet" }
+        assertEquals("antwortet", r)
+        assertEquals(3, blockAttempts)
+        assertEquals(listOf("ip"), failed)
+    }
+
     @Test fun gateRecordsOpenUnblocksForCrashSafety() {
         val open = mutableSetOf<String>()
         InternetGate(RecordingFilter(), sleep = {}, onUnblocked = { open += it }, onBlocked = { open -= it })

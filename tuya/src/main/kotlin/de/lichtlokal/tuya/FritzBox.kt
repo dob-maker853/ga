@@ -168,7 +168,24 @@ class InternetGate(
     private val clock: () -> Long = System::currentTimeMillis,
     private val onUnblocked: (String) -> Unit = {},
     private val onBlocked: (String) -> Unit = {},
+    /** Zurücksperren ist auch nach Wiederholungen gescheitert – die Freigabe bleibt als „offen“ gemerkt. */
+    private val onReblockFailed: (String, Exception) -> Unit = { _, _ -> },
 ) {
+    private fun reblock(ip: String) {
+        var last: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                filter.setBlocked(ip, true)
+                onBlocked(ip)
+                return
+            } catch (e: Exception) {
+                last = e
+                if (attempt < 2) sleep(1000)
+            }
+        }
+        onReblockFailed(ip, last!!)
+    }
+
     fun <T : Any> withTemporaryAccess(ip: String, maxWaitMs: Long = 300_000, intervalMs: Long = 3000, probe: () -> T?): T? {
         onUnblocked(ip)
         try {
@@ -194,9 +211,9 @@ class InternetGate(
             }
             return null
         } finally {
-            // sofort wieder sperren – bei Erfolg, Zeitüberschreitung oder Fehler
-            filter.setBlocked(ip, true)
-            onBlocked(ip)
+            // sofort wieder sperren – bei Erfolg, Zeitüberschreitung oder Fehler. Ein Fehler beim Zurücksperren
+            // darf das Ergebnis (z. B. „Lampe antwortet“) nicht verdecken: mehrfach versuchen, sonst melden.
+            reblock(ip)
         }
     }
 }

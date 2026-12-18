@@ -418,7 +418,7 @@ private fun DetailScreen(
                     }
                 }
                 OutlinedButton(
-                    enabled = !diagnosing && lamp.ip.isNotBlank(),
+                    enabled = !diagnosing && !ui.loading && lamp.ip.isNotBlank(),
                     onClick = {
                         diagnosing = true
                         onDiagnose { r -> diagnosing = false; diagnosis = r; diagnosisFailed = r == null }

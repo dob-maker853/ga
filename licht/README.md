@@ -101,7 +101,11 @@ Das beseitigt die häufigste Ursache überhaupt.
 Manche Lampen reagieren nach dem Einschalten ohne Internet lokal erst, wenn sie kurz die Tuya-Cloud
 erreicht haben. Ist die FRITZ!Box eingerichtet (⋮ → *FRITZ!Box-Freigabe*), gilt:
 
-* Alle Lampen bleiben **gesperrt**. Die App gibt nie mehrere Lampen gleichzeitig frei.
+* Alle Lampen bleiben **gesperrt**. Die App gibt nie mehrere Lampen gleichzeitig frei; weitere warten,
+  bis die laufende Freigabe beendet ist.
+* Freigegeben wird nur eine Adresse, unter der sich nachweislich *diese* Lampe befindet (gespeicherte
+  Adresse oder Meldung der Lampe mit ihrer ID), und nur, wenn Internet überhaupt helfen kann – nicht bei
+  falschem Schlüssel, falschem Gerät oder stromloser Lampe.
 * Nur wenn du **eine bestimmte Lampe bedienst** und **genau diese** lokal nicht antwortet, gibt die App
   **nur sie** frei. Bei Lampen ohne bekannten Zustand tippst du dafür auf „Verbinden“.
 * **Sobald die Lampe lokal antwortet, wird sie sofort wieder gesperrt.** Erst danach führt die App den

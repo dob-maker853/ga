@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.ServiceCompat
 
 /**
@@ -18,7 +20,27 @@ import androidx.core.app.ServiceCompat
  * Freigaben wieder gesperrt sind.
  */
 class AccessService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var startedAt = 0L
+
+    /** Beendet sich selbst, sobald keine Freigabe mehr läuft (spätestens nach 10 min). */
+    private val watcher = object : Runnable {
+        override fun run() {
+            if (AccessRegistry.active.isEmpty() || System.currentTimeMillis() - startedAt > 10 * 60_000L) {
+                ServiceCompat.stopForeground(this@AccessService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            } else {
+                handler.postDelayed(this, 1000)
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        handler.removeCallbacks(watcher)
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Lampe wird verbunden …"
@@ -36,6 +58,10 @@ class AccessService : Service() {
             this, 1, n,
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
         )
+        // erst *nach* startForeground prüfen, ob noch etwas läuft – so wird nie vor startForeground gestoppt
+        startedAt = System.currentTimeMillis()
+        handler.removeCallbacks(watcher)
+        handler.postDelayed(watcher, 1000)
         return START_NOT_STICKY
     }
 
@@ -49,8 +75,5 @@ class AccessService : Service() {
             }
         }
 
-        fun stop(context: Context) {
-            runCatching { context.stopService(Intent(context, AccessService::class.java)) }
-        }
     }
 }

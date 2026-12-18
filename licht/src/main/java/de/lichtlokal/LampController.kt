@@ -71,18 +71,38 @@ class LampController(
     private val internetAccess: () -> ((ip: String, probe: () -> JsonObject?) -> JsonObject?)? = { null },
 ) {
     private val accessRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Läuft gerade ein Verbindungsaufbau mit Internetfreigabe für diese Lampe? */
+    val accessActive: Boolean get() = accessRunning.get()
 
-    /** Kann diese Störung durch kurzen Internetzugang behoben werden? (Lampe im Netz, aber stumm) */
-    private fun needsAccess(e: Exception): Boolean =
-        lamp.ip.isNotBlank() && !isOffline(e) && e !is KeyMismatchException && e !is IllegalStateException
+    /** Ergebnis von [obtainLocalAccess]. */
+    private enum class Access { NOT_RUN, OK, FAILED }
+
+    /** Adresse, der zuletzt (bestätigt) Internetzugang gegeben werden dürfte – für den Knopf „Verbinden“. */
+    @Volatile private var accessTarget: String? = null
 
     /**
-     * Nur für *diese* Lampe und nur auf Bedienung hin: kurz Internet geben, bis sie lokal antwortet,
-     * dann sofort wieder sperren. Liefert true, wenn die Lampe danach lokal erreichbar ist.
+     * Kann diese Störung durch kurzen Internetzugang behoben werden – und für *welche* Adresse?
+     * Nur bei „Lampe ist da, schweigt aber“ und nur, wenn feststeht, dass unter der Adresse diese Lampe ist.
+     * Alles andere (falscher Schlüssel, falsches Gerät, keine Lampe, stromlos …) behebt Internet nicht.
      */
-    private fun obtainLocalAccess(): Boolean {
-        val access = internetAccess() ?: return false
-        if (!accessRunning.compareAndSet(false, true)) return false
+    private fun accessTargetFor(e: Exception): String? = when {
+        // Lampe hat sich per Broadcast mit ihrer ID unter e.host gemeldet, nimmt aber keine Verbindung an
+        e is DeviceUnreachableException && e.identityConfirmed -> e.host
+        // Verbindung zur gespeicherten Adresse steht, aber keine Antwort
+        e is SocketTimeoutException -> lamp.ip.takeIf { it.isNotBlank() }
+        // keine Antwort auf die Schlüsselaushandlung (3.4/3.5) – Ursache ist ein Ein-/Ausgabefehler
+        e is TuyaProtocolException && e !is KeyMismatchException && e.cause is java.io.IOException -> lamp.ip.takeIf { it.isNotBlank() }
+        else -> null
+    }
+
+    /**
+     * Nur für *diese* Lampe und nur auf Bedienung hin: der bestätigten Adresse [ip] kurz Internet geben,
+     * bis die Lampe lokal antwortet, dann sofort wieder sperren.
+     */
+    private fun obtainLocalAccess(ip: String): Access {
+        val access = internetAccess() ?: return Access.NOT_RUN
+        if (paused) return Access.NOT_RUN // Verbindungsprüfung läuft
+        if (!accessRunning.compareAndSet(false, true)) return Access.NOT_RUN
         val t0 = System.currentTimeMillis()
         fun elapsed(): String {
             val s = (System.currentTimeMillis() - t0) / 1000
@@ -92,30 +112,31 @@ class LampController(
             val l = lamp
             val version = ProtocolVersion.parse(l.version) ?: ProtocolVersion.V33
             runCatching { connection.close() } // die Lampe erlaubt meist nur eine Verbindung
-            val start = System.currentTimeMillis()
-            fun progress() {
-                val s = (System.currentTimeMillis() - start) / 1000
-                _ui.update {
-                    it.copy(
-                        loading = true, error = null,
-                        info = "Verbindung wird aufgebaut – Lampe erhält kurz Internetzugang … (%d:%02d)".format(s / 60, s % 60),
-                    )
-                }
+            fun progress(text: String = "Verbindung wird aufgebaut – Lampe erhält kurz Internetzugang") {
+                _ui.update { it.copy(loading = true, error = null, info = "$text … (${elapsed()})") }
             }
-            progress()
-            val dps = access(l.ip) {
+            if (AccessRegistry.busy) progress("Wartet, bis eine andere Lampe fertig verbunden ist")
+            else progress()
+            val dps = access(ip) {
                 progress()
-                runCatching { TuyaClient(l.id, l.localKey, l.ip, version, 6668, 2500).use { it.status() } }.getOrNull()
+                runCatching { TuyaClient(l.id, l.localKey, ip, version, 6668, 2500).use { it.status() } }.getOrNull()
             }
             if (dps == null) {
-                log.note(lamp.name, LogKind.INTERNET_ACCESS, "keine Antwort nach ${elapsed()} – wieder gesperrt")
+                log.note(l.name, LogKind.INTERNET_ACCESS, "keine Antwort nach ${elapsed()} – wieder gesperrt")
                 _ui.update {
                     it.copy(loading = false, info = null, needsAccess = true,
                         error = "Die Lampe hat auch mit Internetzugang nicht geantwortet (5 min). Sie ist wieder gesperrt.")
                 }
-                return false
+                return Access.FAILED
             }
-            log.note(lamp.name, LogKind.INTERNET_ACCESS, "Lampe antwortete nach ${elapsed()} – sofort wieder gesperrt")
+            log.note(l.name, LogKind.INTERNET_ACCESS, "Lampe antwortete nach ${elapsed()} – sofort wieder gesperrt")
+            // Lampe hat eine neue Adresse? Dann übernehmen.
+            if (ip != l.ip) {
+                val moved = l.copy(ip = ip)
+                lamp = moved
+                onLampChanged(moved)
+                runCatching { connection.setEndpoint(Endpoint(ip, version)) }
+            }
             val sch = BulbScheme.detect(dps)
             if (sch != null) scheme = sch
             _ui.update {
@@ -125,11 +146,11 @@ class LampController(
                     info = "Lampe antwortet – Internetzugang ist wieder gesperrt.",
                 )
             }
-            return true
+            return Access.OK
         } catch (e: Exception) {
             log.note(lamp.name, LogKind.ACCESS_FAILED, "${e.message ?: e.javaClass.simpleName} (nach ${elapsed()})")
             _ui.update { it.copy(loading = false, info = null, error = e.message ?: e.javaClass.simpleName) }
-            return false
+            return Access.FAILED
         } finally {
             accessRunning.set(false)
         }
@@ -137,8 +158,10 @@ class LampController(
 
     /** Vom Nutzer für diese Lampe ausgelöst („Verbinden“). */
     fun connectViaInternet() {
-        scope.launch(Dispatchers.IO) { obtainLocalAccess() }
+        val ip = accessTarget ?: return
+        scope.launch(Dispatchers.IO) { obtainLocalAccess(ip) }
     }
+
     @Volatile var lamp: Lamp = lamp
         private set
 
@@ -205,7 +228,7 @@ class LampController(
                 _ui.update {
                     it.copy(
                         loading = false, error = describe(e), failures = it.failures + 1, offline = off,
-                        needsAccess = needsAccess(e), info = null,
+                        needsAccess = accessTargetFor(e).also { t -> if (t != null) accessTarget = t } != null, info = null,
                         // ohne Strom ist die Lampe aus – so anzeigen, statt den alten Zustand stehen zu lassen
                         state = if (off) it.state?.copy(on = false) else it.state,
                     )
@@ -251,16 +274,34 @@ class LampController(
             }
         } catch (e: Exception) {
             // Lampe im Netz, aber stumm: einmal kurz Internet geben (nur diese Lampe), dann Befehl wiederholen
-            if (needsAccess(e) && internetAccess() != null && obtainLocalAccess()) {
-                runCatching { withClient { it.set(dps) } }
-                    .onSuccess { _ui.update { it.copy(error = null, failures = 0) } }
-                    .onFailure { e2 -> _ui.update { it.copy(error = describe(e2 as Exception), failures = it.failures + 1) } }
-                return
+            val target = accessTargetFor(e)
+            if (target != null) {
+                accessTarget = target
+                when (obtainLocalAccess(target)) {
+                    Access.OK -> {
+                        runCatching { withClient { it.set(dps) } }
+                            .onSuccess {
+                                // Befehl ist angekommen: Anzeige auf den neuen Zustand bringen
+                                val sch = scheme
+                                _ui.update { ui ->
+                                    ui.copy(
+                                        error = null, failures = 0, info = null,
+                                        state = if (sch != null) ui.state?.let { BulbCodec.parse(sch, JsonObject(dps), it, full = false) } else ui.state,
+                                    )
+                                }
+                            }
+                            .onFailure { e2 -> _ui.update { it.copy(error = describe(e2 as Exception), failures = it.failures + 1) } }
+                        return
+                    }
+                    Access.FAILED -> return // die konkrete Ursache steht schon in der Anzeige
+                    Access.NOT_RUN -> {}
+                }
             }
             val off = isOffline(e)
             _ui.update {
                 it.copy(
-                    error = describe(e), failures = it.failures + 1, offline = off, needsAccess = needsAccess(e),
+                    error = describe(e), failures = it.failures + 1, offline = off,
+                    needsAccess = accessTargetFor(e).also { t -> if (t != null) accessTarget = t } != null,
                     // Befehl kam nicht an: bei stromloser Lampe den Schalter auf „Aus“ zurücksetzen
                     state = if (off) it.state?.copy(on = false) else it.state,
                 )

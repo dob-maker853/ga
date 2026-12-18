@@ -126,11 +126,13 @@ class ResilientConnectionTest {
             conn(Endpoint("127.0.0.1", ProtocolVersion.V33), dead, null, mutableListOf()).use { c -> c.run { it.status() } }
         }
         assertEquals(true, refused.lampSeen)
+        assertEquals(false, refused.identityConfirmed) // abgelehnt, aber nicht nachgewiesen, dass es *diese* Lampe ist
         val blocked = assertFailsWith<DeviceUnreachableException> {
             conn(Endpoint("127.0.0.1", ProtocolVersion.V33), dead, DiscoveredDevice("bf00", "127.0.0.1", "3.3", null), mutableListOf())
                 .use { c -> c.run { it.status() } }
         }
         assertEquals(true, blocked.lampSeen)
+        assertEquals(true, blocked.identityConfirmed) // per Broadcast mit eigener ID gemeldet
     }
 
     @Test fun lampGoneIsReportedAsUnreachable() {

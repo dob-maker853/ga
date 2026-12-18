@@ -37,6 +37,11 @@ class DeviceUnreachableException(
     cause: Throwable,
     /** true: Die Lampe meldet sich im WLAN (hat also Strom), nimmt aber keine Verbindung an. */
     val lampSeen: Boolean = false,
+    /**
+     * true: Unter [host] hat sich nachweislich *diese* Lampe gemeldet (Broadcast mit ihrer Geräte-ID).
+     * Nur dann darf z. B. dieser Adresse Internetzugang gegeben werden.
+     */
+    val identityConfirmed: Boolean = false,
 ) :
     java.io.IOException("$host nicht erreichbar: ${cause.message ?: cause.javaClass.simpleName}", cause) {
     /**
