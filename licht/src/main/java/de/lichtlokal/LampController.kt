@@ -83,6 +83,11 @@ class LampController(
     private fun obtainLocalAccess(): Boolean {
         val access = internetAccess() ?: return false
         if (!accessRunning.compareAndSet(false, true)) return false
+        val t0 = System.currentTimeMillis()
+        fun elapsed(): String {
+            val s = (System.currentTimeMillis() - t0) / 1000
+            return "%d:%02d".format(s / 60, s % 60)
+        }
         try {
             val l = lamp
             val version = ProtocolVersion.parse(l.version) ?: ProtocolVersion.V33
@@ -103,12 +108,14 @@ class LampController(
                 runCatching { TuyaClient(l.id, l.localKey, l.ip, version, 6668, 2500).use { it.status() } }.getOrNull()
             }
             if (dps == null) {
+                log.note(lamp.name, LogKind.INTERNET_ACCESS, "keine Antwort nach ${elapsed()} – wieder gesperrt")
                 _ui.update {
                     it.copy(loading = false, info = null, needsAccess = true,
                         error = "Die Lampe hat auch mit Internetzugang nicht geantwortet (5 min). Sie ist wieder gesperrt.")
                 }
                 return false
             }
+            log.note(lamp.name, LogKind.INTERNET_ACCESS, "Lampe antwortete nach ${elapsed()} – sofort wieder gesperrt")
             val sch = BulbScheme.detect(dps)
             if (sch != null) scheme = sch
             _ui.update {
@@ -120,6 +127,7 @@ class LampController(
             }
             return true
         } catch (e: Exception) {
+            log.note(lamp.name, LogKind.ACCESS_FAILED, "${e.message ?: e.javaClass.simpleName} (nach ${elapsed()})")
             _ui.update { it.copy(loading = false, info = null, error = e.message ?: e.javaClass.simpleName) }
             return false
         } finally {

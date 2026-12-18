@@ -211,7 +211,12 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         if (open.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val f = filter() ?: return@launch
-            open.forEach { ip -> runCatching { f.setBlocked(ip, true); fritz.removePending(ip) } }
+            open.forEach { ip ->
+                val name = _lamps.value.firstOrNull { it.ip == ip }?.name ?: ip
+                runCatching { f.setBlocked(ip, true); fritz.removePending(ip) }
+                    .onSuccess { log.note(name, LogKind.ACCESS_REBLOCKED, "Freigabe war offen geblieben (z. B. nach Absturz) – jetzt gesperrt") }
+                    .onFailure { log.note(name, LogKind.ACCESS_FAILED, "Zurücksperren fehlgeschlagen: ${it.message} – wird beim nächsten Start erneut versucht") }
+            }
         }
     }
 
