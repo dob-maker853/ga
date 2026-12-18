@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,7 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -49,6 +52,8 @@ private val speakerColors = listOf(
     Color(0xFF2E7DD7), Color(0xFFE8833A), Color(0xFF3BA272), Color(0xFFC2416B),
     Color(0xFF7E5BD6), Color(0xFF9A7B2E), Color(0xFF2AA5B8), Color(0xFF6B7280),
 )
+
+private const val MAX_CUSTOM_SPEAKERS = 20
 
 private fun colorFor(id: Int) = speakerColors[(id - 1).mod(speakerColors.size)]
 
@@ -86,7 +91,7 @@ fun MainScreen() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Gesprächsanteil") },
+                title = { Text(stringResource(R.string.app_name)) },
                 actions = {
                     TextButton(onClick = { showSettings = true }, enabled = !state.running) {
                         Text("Einstellungen")
@@ -123,7 +128,7 @@ fun MainScreen() {
                     }
                     item {
                         Text(
-                            "Tippe auf eine Person, um sie umzubenennen.",
+                            "Tippe auf eine Person, um sie anzuhören, umzubenennen oder mit einer anderen zusammenzulegen.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -163,7 +168,7 @@ fun MainScreen() {
         }
     }
 
-    renaming?.let { s -> RenameDialog(s) { renaming = null } }
+    renaming?.let { s -> EditSpeakerDialog(s, state.speakers) { renaming = null } }
     if (showSettings) SettingsDialog { showSettings = false }
 }
 
@@ -242,16 +247,66 @@ private fun SpeakerRow(s: SpeakerShare, active: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RenameDialog(s: SpeakerShare, onDismiss: () -> Unit) {
+private fun EditSpeakerDialog(s: SpeakerShare, all: List<SpeakerShare>, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(s.name) }
+    var mergeOpen by remember { mutableStateOf(false) }
+    val others = all.filter { it.id != s.id }
+    val close = { SamplePlayer.stop(); onDismiss() }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Person umbenennen") },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true) },
-        confirmButton = {
-            TextButton(onClick = { Session.rename(s.id, text); onDismiss() }) { Text("OK") }
+        onDismissRequest = close,
+        title = { Text("Person bearbeiten") },
+        text = {
+            Column {
+                OutlinedButton(
+                    onClick = { Session.sampleOf(s.id)?.let(SamplePlayer::play) },
+                    enabled = s.hasSample,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (s.hasSample) "▶  Hörprobe anhören" else "Noch keine Hörprobe") }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    text, { text = it }, singleLine = true,
+                    label = { Text("Name") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (others.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = { mergeOpen = !mergeOpen }) {
+                        Text(if (mergeOpen) "Zusammenlegen ▲" else "Ist dieselbe Person wie … ▼")
+                    }
+                    if (mergeOpen) {
+                        Text(
+                            "„${s.name}“ wird der gewählten Person zugeschlagen, " +
+                                "die Redezeit wird addiert.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        others.forEach { o ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    // Eingetippten Namen nicht verlieren
+                                    if (text != s.name) Session.rename(s.id, text)
+                                    Session.merge(intoId = o.id, fromId = s.id)
+                                    close()
+                                }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(colorFor(o.id)))
+                                Spacer(Modifier.width(8.dp))
+                                Text(o.name, modifier = Modifier.weight(1f))
+                                if (o.hasSample) {
+                                    TextButton(onClick = {
+                                        Session.sampleOf(o.id)?.let(SamplePlayer::play)
+                                    }) { Text("▶") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+        confirmButton = {
+            TextButton(onClick = { Session.rename(s.id, text); close() }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Abbrechen") } },
     )
 }
 
@@ -260,6 +315,9 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
     val tracker = Session.tracker
     var threshold by remember { mutableFloatStateOf(tracker.threshold) }
     var maxSpeakers by remember { mutableIntStateOf(tracker.maxSpeakers) }
+    var customText by remember {
+        mutableStateOf(if (tracker.maxSpeakers in listOf(0, 2, 3, 4, 5, 6)) "" else "${tracker.maxSpeakers}")
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Einstellungen") },
@@ -270,15 +328,30 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                     "Ist die Zahl bekannt, wird die Zuordnung deutlich robuster.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(0, 2, 3, 4, 5, 6).forEach { n ->
+                val presets = listOf(0, 2, 3, 4, 5, 6)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    presets.forEach { n ->
                         FilterChip(
                             selected = maxSpeakers == n,
-                            onClick = { maxSpeakers = n },
+                            onClick = { maxSpeakers = n; customText = "" },
                             label = { Text(if (n == 0) "Auto" else "$n") },
                         )
                     }
                 }
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { v ->
+                        customText = v.filter(Char::isDigit).take(2)
+                        customText.toIntOrNull()?.takeIf { it in 1..MAX_CUSTOM_SPEAKERS }
+                            ?.let { maxSpeakers = it }
+                    },
+                    label = { Text("Eigene Anzahl (1–$MAX_CUSTOM_SPEAKERS)") },
+                    isError = customText.isNotEmpty() &&
+                        customText.toIntOrNull()?.let { it in 1..MAX_CUSTOM_SPEAKERS } != true,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
                 Spacer(Modifier.height(8.dp))
                 Text("Ähnlichkeitsschwelle: %.2f".format(threshold), style = MaterialTheme.typography.titleSmall)
                 Text(

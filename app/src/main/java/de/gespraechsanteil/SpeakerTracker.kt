@@ -22,8 +22,19 @@ class SpeakerTracker(
         val sum = FloatArray(dim)
         var segments = 0
         var seconds = 0.0
+        /**
+         * Kurze Hörprobe dieser Stimme (nur im Arbeitsspeicher), damit man beim
+         * Benennen hört, wer es war. Es wird der Abschnitt behalten, der dem
+         * Stimmprofil der Person am ähnlichsten war.
+         */
+        var sample: FloatArray? = null
+            internal set
+        internal var sampleScore = -2f
         fun centroid(): FloatArray = normalized(sum)
     }
+
+    /** Wird aufgerufen, wenn Person [from] in Person [into] aufgegangen ist. */
+    var onMerged: ((into: Int, from: Int) -> Unit)? = null
 
     private val speakers = mutableListOf<Speaker>()
     private var nextId = 1
@@ -48,9 +59,15 @@ class SpeakerTracker(
      * @param seconds Dauer des Abschnitts
      * @param reliable true, wenn der Abschnitt lang genug ist, um eine neue Person
      *                 anzulegen bzw. den Zentroid zu aktualisieren
+     * @param audio Audiodaten des Abschnitts; werden ggf. als Hörprobe behalten
      * @return ID der zugeordneten Person oder null
      */
-    fun assign(embedding: FloatArray?, seconds: Double, reliable: Boolean): Int? {
+    fun assign(
+        embedding: FloatArray?,
+        seconds: Double,
+        reliable: Boolean,
+        audio: FloatArray? = null,
+    ): Int? {
         if (embedding == null) {
             unassignedSeconds += seconds
             return null
@@ -71,6 +88,15 @@ class SpeakerTracker(
         }
 
         target.seconds += seconds
+        if (audio != null && reliable) {
+            // Neue Person: Ähnlichkeit 0 → wird von typischeren Abschnitten ersetzt.
+            val score = if (target.segments == 0) 0f else dot(e, target.centroid())
+            // Längere Abschnitte (≥ 2 s) bevorzugen, damit man die Stimme gut erkennt.
+            if (target.sample == null || (seconds >= 2.0 && score > target.sampleScore)) {
+                target.sample = audio.copyOf()
+                target.sampleScore = score
+            }
+        }
         if (reliable || target.segments == 0) {
             for (i in e.indices) target.sum[i] += e[i]
             target.segments++
@@ -91,15 +117,40 @@ class SpeakerTracker(
             loop@ for (i in speakers.indices) for (j in i + 1 until speakers.size) {
                 val a = speakers[i]; val b = speakers[j]
                 if (dot(a.centroid(), b.centroid()) >= mergeThreshold) {
-                    for (k in a.sum.indices) a.sum[k] += b.sum[k]
-                    a.segments += b.segments
-                    a.seconds += b.seconds
-                    speakers.removeAt(j)
+                    absorb(a, b)
                     merged = true
                     break@loop
                 }
             }
         }
+    }
+
+    /**
+     * Legt Person [fromId] von Hand mit Person [intoId] zusammen
+     * (z. B. wenn eine Stimme doppelt erkannt wurde).
+     * @return true, wenn beide Personen existierten
+     */
+    fun merge(intoId: Int, fromId: Int): Boolean {
+        if (intoId == fromId) return false
+        val a = speakers.find { it.id == intoId } ?: return false
+        val b = speakers.find { it.id == fromId } ?: return false
+        absorb(a, b)
+        mergeSimilar()
+        return true
+    }
+
+    private fun absorb(a: Speaker, b: Speaker) {
+        // Zentroid neu gewichten: ohne Normierung würde die Person mit mehr
+        // Abschnitten den gemeinsamen Zentroid dominieren – gewollt.
+        for (k in a.sum.indices) a.sum[k] += b.sum[k]
+        a.segments += b.segments
+        a.seconds += b.seconds
+        if (a.sample == null && b.sample != null) {
+            a.sample = b.sample
+            a.sampleScore = b.sampleScore
+        }
+        speakers.remove(b)
+        onMerged?.invoke(a.id, b.id)
     }
 
     /** Ergebnis als Liste (ID, Sekunden, Anteil in %), absteigend nach Anteil. */

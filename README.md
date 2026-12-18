@@ -3,10 +3,10 @@
 Dieses Repository enthält zwei voneinander unabhängige Apps. Beide werden vom selben
 GitHub-Actions-Workflow gebaut (*Actions → letzter Lauf → Artifacts*):
 
-* **Gesprächsanteil** (`app/`): siehe unten
+* **Part-Icipation** (`app/`, früher „Gesprächsanteil“): siehe unten
 * **Licht lokal** (`licht/`): Tuya-WLAN-Lampen ohne Cloud steuern, siehe [licht/README.md](licht/README.md)
 
-# Gesprächsanteil – Android-App
+# Part-Icipation – Android-App (Gesprächsanteil)
 
 Hört bei einem Gespräch zu, erkennt, **wer** gerade spricht, und zeigt den
 **Redeanteil jeder Person in Prozent** an. Alles läuft offline auf dem Gerät;
