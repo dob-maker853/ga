@@ -96,6 +96,40 @@ Local Key nur beim Neukoppeln über die Tuya-Cloud (tinytuya-README, tuya-local-
 Netzwerk → Gerät bearbeiten → „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“*).
 Das beseitigt die häufigste Ursache überhaupt.
 
+## Kurze Internetfreigabe über die FRITZ!Box (optional)
+
+Manche Lampen reagieren nach dem Einschalten ohne Internet lokal erst, wenn sie kurz die Tuya-Cloud
+erreicht haben. Ist die FRITZ!Box eingerichtet (⋮ → *FRITZ!Box-Freigabe*), gilt:
+
+* Alle Lampen bleiben **gesperrt**. Die App gibt nie mehrere Lampen gleichzeitig frei; weitere warten,
+  bis die laufende Freigabe beendet ist.
+* Freigegeben wird nur eine Adresse, unter der sich nachweislich *diese* Lampe befindet (gespeicherte
+  Adresse oder Meldung der Lampe mit ihrer ID), und nur, wenn Internet überhaupt helfen kann – nicht bei
+  falschem Schlüssel, falschem Gerät oder stromloser Lampe.
+* Nur wenn du **eine bestimmte Lampe bedienst** und **genau diese** lokal nicht antwortet, gibt die App
+  **nur sie** frei. Bei Lampen ohne bekannten Zustand tippst du dafür auf „Verbinden“.
+* **Sobald die Lampe lokal antwortet, wird sie sofort wieder gesperrt.** Erst danach führt die App den
+  Befehl aus, lokal und ohne Internet.
+* Antwortet sie nach 5 Minuten noch nicht, wird sie ebenfalls wieder gesperrt. Die Freigabe kann bei der
+  FRITZ!Box einige Sekunden bis Minuten dauern.
+* Der Verbindungsaufbau läuft auch weiter, wenn du die App verlässt oder den Bildschirm ausschaltest.
+  Währenddessen zeigt Android eine Benachrichtigung („… wird verbunden“). Sie verschwindet, sobald die
+  Lampe wieder gesperrt ist.
+* Absicherung: Beim Verlassen der App sperrt sie jede Freigabe, die nicht gerade aufgebaut wird. Beim
+  nächsten Start sperrt sie jede, die offen geblieben ist, z. B. nach einem Absturz.
+
+Einrichtung (einmalig):
+1. FRITZ!Box: *Heimnetz → Netzwerk → Netzwerkeinstellungen → „Zugriff für Anwendungen zulassen“*.
+2. *System → FRITZ!Box-Benutzer*: eigenen Benutzer anlegen, Recht „FRITZ!Box Einstellungen“.
+3. In der App eintragen, speichern, dann „Alle Lampen jetzt sperren“.
+4. *Internet → Filter → Kindersicherung*: bei den Lampen das Zugangsprofil **„Standard“** wählen. Ein
+   Profil „gesperrt“ kann die App nicht aufheben. Die Sperre übernimmt dann die gerätebezogene Sperre,
+   die die App steuert. „Verbindung testen“ zeigt für jede Lampe, ob das stimmt.
+
+Technik: FRITZ!Box-Schnittstelle TR-064, Dienst `X_AVM-DE_HostFilter` (`DisallowWANAccessByIP`,
+`GetWANAccessByIP`), [AVM-Spezifikation](https://fritz.com/fileadmin/user_upload/Global/Service/Schnittstellen/x_hostfilterSCPD.pdf).
+Das Kennwort liegt verschlüsselt im Android-Schlüsselspeicher.
+
 ## Fehlersuche
 
 | Meldung | Ursache / Abhilfe |

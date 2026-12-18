@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Die FRITZ!Box-Schnittstelle (TR-064) ist im Heimnetz nur per HTTP erreichbar (Port 49000).
+  Die App spricht außer der FRITZ!Box nur Lampen (eigenes Protokoll, nicht betroffen) und – einmalig auf
+  Knopfdruck – die Tuya-Cloud an; diese ausschließlich per HTTPS (fest im Code).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

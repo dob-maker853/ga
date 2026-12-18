@@ -57,6 +57,8 @@ fun LogScreen(log: ConnectionLog, onBack: () -> Unit) {
                 Text(
                     "So liest du das: IP-Wechsel kommen vom Router (DHCP), Versionswechsel von Firmware-Updates, " +
                         "„Nicht erreichbar“ und „Wieder erreichbar“ von Stromausfall, Neustart oder WLAN-Störung der Lampe. " +
+                        "„Kurz Internet freigegeben“ zeigt jeden Moment, in dem eine Lampe über die FRITZ!Box Kontakt " +
+                        "zur Tuya-Cloud haben konnte, und wie lange. " +
                         "Die App behebt all das selbst. Nur „Local Key passt nicht mehr“ lässt sich lokal nicht beheben: " +
                         "Ein neuer Schlüssel entsteht nach heutigem Kenntnisstand nur beim Neukoppeln über die Tuya-Cloud. " +
                         "Taucht das auf, ohne dass du eine Lampe neu gekoppelt hast, ist das ein echter Hinweis auf einen Eingriff von außen.",
@@ -73,7 +75,8 @@ fun LogScreen(log: ConnectionLog, onBack: () -> Unit) {
                             "${e.lamp}: ${e.kind.title}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = when (e.kind) {
-                                LogKind.KEY_MISMATCH -> MaterialTheme.colorScheme.error
+                                LogKind.KEY_MISMATCH, LogKind.ACCESS_FAILED -> MaterialTheme.colorScheme.error
+                                LogKind.INTERNET_ACCESS, LogKind.ACCESS_REBLOCKED -> MaterialTheme.colorScheme.tertiary
                                 LogKind.RECOVERED -> Color(0xFF2E7D32)
                                 else -> MaterialTheme.colorScheme.onSurface
                             },

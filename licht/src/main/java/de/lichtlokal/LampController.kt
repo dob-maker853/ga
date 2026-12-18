@@ -38,6 +38,10 @@ data class LampUi(
      * Lichtschalter ausgeschaltet. Wird als „Aus“ angezeigt, nicht als Fehler.
      */
     val offline: Boolean = false,
+    /** Lampe ist im Netz, antwortet aber nicht – braucht vermutlich kurz Internetzugang */
+    val needsAccess: Boolean = false,
+    /** Neutraler Hinweis zum laufenden Vorgang, z. B. „erhält kurz Internetzugang …“ */
+    val info: String? = null,
 )
 
 /** Kein Strom / nicht im WLAN – im Gegensatz zu echten Fehlern (Schlüssel, Protokoll, belegte Verbindung). */
@@ -60,7 +64,104 @@ class LampController(
     /** Neue IP/Version gefunden – soll gespeichert werden */
     private val onLampChanged: (Lamp) -> Unit,
     private val log: ConnectionLog,
+    /**
+     * Gibt der Lampe über die FRITZ!Box kurz Internet, ruft [probe] wiederholt auf und sperrt sie sofort
+     * wieder, sobald probe einen Status liefert. null = FRITZ!Box nicht eingerichtet.
+     */
+    private val internetAccess: () -> ((ip: String, probe: () -> JsonObject?) -> JsonObject?)? = { null },
 ) {
+    private val accessRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Läuft gerade ein Verbindungsaufbau mit Internetfreigabe für diese Lampe? */
+    val accessActive: Boolean get() = accessRunning.get()
+
+    /** Ergebnis von [obtainLocalAccess]. */
+    private enum class Access { NOT_RUN, OK, FAILED }
+
+    /** Adresse, der zuletzt (bestätigt) Internetzugang gegeben werden dürfte – für den Knopf „Verbinden“. */
+    @Volatile private var accessTarget: String? = null
+
+    /**
+     * Kann diese Störung durch kurzen Internetzugang behoben werden – und für *welche* Adresse?
+     * Nur bei „Lampe ist da, schweigt aber“ und nur, wenn feststeht, dass unter der Adresse diese Lampe ist.
+     * Alles andere (falscher Schlüssel, falsches Gerät, keine Lampe, stromlos …) behebt Internet nicht.
+     */
+    private fun accessTargetFor(e: Exception): String? = when {
+        // Lampe hat sich per Broadcast mit ihrer ID unter e.host gemeldet, nimmt aber keine Verbindung an
+        e is DeviceUnreachableException && e.identityConfirmed -> e.host
+        // Verbindung zur gespeicherten Adresse steht, aber keine Antwort
+        e is SocketTimeoutException -> lamp.ip.takeIf { it.isNotBlank() }
+        // keine Antwort auf die Schlüsselaushandlung (3.4/3.5) – Ursache ist ein Ein-/Ausgabefehler
+        e is TuyaProtocolException && e !is KeyMismatchException && e.cause is java.io.IOException -> lamp.ip.takeIf { it.isNotBlank() }
+        else -> null
+    }
+
+    /**
+     * Nur für *diese* Lampe und nur auf Bedienung hin: der bestätigten Adresse [ip] kurz Internet geben,
+     * bis die Lampe lokal antwortet, dann sofort wieder sperren.
+     */
+    private fun obtainLocalAccess(ip: String): Access {
+        val access = internetAccess() ?: return Access.NOT_RUN
+        if (paused) return Access.NOT_RUN // Verbindungsprüfung läuft
+        if (!accessRunning.compareAndSet(false, true)) return Access.NOT_RUN
+        val t0 = System.currentTimeMillis()
+        fun elapsed(): String {
+            val s = (System.currentTimeMillis() - t0) / 1000
+            return "%d:%02d".format(s / 60, s % 60)
+        }
+        try {
+            val l = lamp
+            val version = ProtocolVersion.parse(l.version) ?: ProtocolVersion.V33
+            runCatching { connection.close() } // die Lampe erlaubt meist nur eine Verbindung
+            fun progress(text: String = "Verbindung wird aufgebaut – Lampe erhält kurz Internetzugang") {
+                _ui.update { it.copy(loading = true, error = null, info = "$text … (${elapsed()})") }
+            }
+            if (AccessRegistry.busy) progress("Wartet, bis eine andere Lampe fertig verbunden ist")
+            else progress()
+            val dps = access(ip) {
+                progress()
+                runCatching { TuyaClient(l.id, l.localKey, ip, version, 6668, 2500).use { it.status() } }.getOrNull()
+            }
+            if (dps == null) {
+                log.note(l.name, LogKind.INTERNET_ACCESS, "keine Antwort nach ${elapsed()} – wieder gesperrt")
+                _ui.update {
+                    it.copy(loading = false, info = null, needsAccess = true,
+                        error = "Die Lampe hat auch mit Internetzugang nicht geantwortet (5 min). Sie ist wieder gesperrt.")
+                }
+                return Access.FAILED
+            }
+            log.note(l.name, LogKind.INTERNET_ACCESS, "Lampe antwortete nach ${elapsed()} – sofort wieder gesperrt")
+            // Lampe hat eine neue Adresse? Dann übernehmen.
+            if (ip != l.ip) {
+                val moved = l.copy(ip = ip)
+                lamp = moved
+                onLampChanged(moved)
+                runCatching { connection.setEndpoint(Endpoint(ip, version)) }
+            }
+            val sch = BulbScheme.detect(dps)
+            if (sch != null) scheme = sch
+            _ui.update {
+                LampUi(
+                    state = sch?.let { s -> BulbCodec.parse(s, dps, it.state ?: BulbState(), full = true) } ?: it.state,
+                    lastOk = System.currentTimeMillis(),
+                    info = "Lampe antwortet – Internetzugang ist wieder gesperrt.",
+                )
+            }
+            return Access.OK
+        } catch (e: Exception) {
+            log.note(lamp.name, LogKind.ACCESS_FAILED, "${e.message ?: e.javaClass.simpleName} (nach ${elapsed()})")
+            _ui.update { it.copy(loading = false, info = null, error = e.message ?: e.javaClass.simpleName) }
+            return Access.FAILED
+        } finally {
+            accessRunning.set(false)
+        }
+    }
+
+    /** Vom Nutzer für diese Lampe ausgelöst („Verbinden“). */
+    fun connectViaInternet() {
+        val ip = accessTarget ?: return
+        scope.launch(Dispatchers.IO) { obtainLocalAccess(ip) }
+    }
+
     @Volatile var lamp: Lamp = lamp
         private set
 
@@ -111,9 +212,9 @@ class LampController(
 
     /** @param silent ohne Ladeanzeige (Hintergrundabgleich) */
     fun refresh(silent: Boolean = false) {
-        if (paused) return
+        if (paused || accessRunning.get()) return
         scope.launch(Dispatchers.IO) {
-            if (paused) return@launch
+            if (paused || accessRunning.get()) return@launch
             if (!silent) _ui.update { it.copy(loading = true) }
             try {
                 val dps = withClient { it.status() }
@@ -127,6 +228,7 @@ class LampController(
                 _ui.update {
                     it.copy(
                         loading = false, error = describe(e), failures = it.failures + 1, offline = off,
+                        needsAccess = accessTargetFor(e).also { t -> if (t != null) accessTarget = t } != null, info = null,
                         // ohne Strom ist die Lampe aus – so anzeigen, statt den alten Zustand stehen zu lassen
                         state = if (off) it.state?.copy(on = false) else it.state,
                     )
@@ -147,12 +249,14 @@ class LampController(
 
     /** Zeigt die Änderung sofort an (optimistisch) und reiht den Befehl ein. */
     private fun command(optimistic: (BulbState) -> BulbState, build: (BulbScheme) -> Map<String, JsonElement>) {
+        if (accessRunning.get()) return // während des Verbindungsaufbaus keine Anzeige ändern, die nicht gesendet wird
         val sch = scheme ?: run { refresh(); return }
         _ui.update { ui -> ui.copy(state = ui.state?.let(optimistic), error = null) }
         commands.trySend(build(sch))
     }
 
     private fun runCommand(dps: Map<String, JsonElement>) {
+        if (accessRunning.get()) return // Verbindungsaufbau läuft; Befehl danach erneut auslösen
         if (paused) {
             _ui.update { it.copy(error = "Verbindungsprüfung läuft – bitte kurz warten") }
             return
@@ -165,14 +269,39 @@ class LampController(
             _ui.update { ui ->
                 ui.copy(
                     state = if (sch != null && reported.isNotEmpty()) ui.state?.let { BulbCodec.parse(sch, reported, it, full = false) } else ui.state,
-                    lastOk = System.currentTimeMillis(), failures = 0, error = null,
+                    lastOk = System.currentTimeMillis(), failures = 0, error = null, needsAccess = false,
                 )
             }
         } catch (e: Exception) {
+            // Lampe im Netz, aber stumm: einmal kurz Internet geben (nur diese Lampe), dann Befehl wiederholen
+            val target = accessTargetFor(e)
+            if (target != null) {
+                accessTarget = target
+                when (obtainLocalAccess(target)) {
+                    Access.OK -> {
+                        runCatching { withClient { it.set(dps) } }
+                            .onSuccess {
+                                // Befehl ist angekommen: Anzeige auf den neuen Zustand bringen
+                                val sch = scheme
+                                _ui.update { ui ->
+                                    ui.copy(
+                                        error = null, failures = 0, info = null,
+                                        state = if (sch != null) ui.state?.let { BulbCodec.parse(sch, JsonObject(dps), it, full = false) } else ui.state,
+                                    )
+                                }
+                            }
+                            .onFailure { e2 -> _ui.update { it.copy(error = describe(e2 as Exception), failures = it.failures + 1) } }
+                        return
+                    }
+                    Access.FAILED -> return // die konkrete Ursache steht schon in der Anzeige
+                    Access.NOT_RUN -> {}
+                }
+            }
             val off = isOffline(e)
             _ui.update {
                 it.copy(
                     error = describe(e), failures = it.failures + 1, offline = off,
+                    needsAccess = accessTargetFor(e).also { t -> if (t != null) accessTarget = t } != null,
                     // Befehl kam nicht an: bei stromloser Lampe den Schalter auf „Aus“ zurücksetzen
                     state = if (off) it.state?.copy(on = false) else it.state,
                 )

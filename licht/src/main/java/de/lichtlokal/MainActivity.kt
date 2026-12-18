@@ -83,6 +83,8 @@ fun App(vm: LightsViewModel = viewModel()) {
     var edit by remember { mutableStateOf<EditRequest?>(null) }
     var showLog by rememberSaveable { mutableStateOf(false) }
     var showCloud by rememberSaveable { mutableStateOf(false) }
+    var showFritz by rememberSaveable { mutableStateOf(false) }
+    val fritz by vm.fritzConfigured.collectAsStateWithLifecycle()
     val open = lamps.firstOrNull { it.id == openId }
 
     // Selbstheilung im Hintergrund, solange die App sichtbar ist
@@ -91,7 +93,10 @@ fun App(vm: LightsViewModel = viewModel()) {
         onStopOrDispose { vm.stopWatching() }
     }
 
-    if (showCloud) {
+    if (showFritz) {
+        BackHandler { showFritz = false }
+        FritzScreen(vm, onBack = { showFritz = false })
+    } else if (showCloud) {
         BackHandler { showCloud = false }
         CloudImportScreen(vm, onBack = { showCloud = false })
     } else if (showLog) {
@@ -103,9 +108,11 @@ fun App(vm: LightsViewModel = viewModel()) {
             open, vm.controller(open), onBack = { openId = null }, onEdit = { edit = EditRequest(open, false) },
             onDiagnose = { done -> vm.diagnose(open, done) },
             onApplyVersion = { v -> vm.save(open.copy(version = v), open.id) },
+            fritz = fritz,
         )
     } else {
-        ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true }, onCloud = { showCloud = true })
+        ListScreen(vm, lamps, onOpen = { openId = it.id }, onEdit = { edit = it }, onLog = { showLog = true }, onCloud = { showCloud = true },
+            onFritz = { showFritz = true }, fritz = fritz)
     }
 
     edit?.let { req ->
@@ -130,6 +137,8 @@ private fun ListScreen(
     onEdit: (EditRequest) -> Unit,
     onLog: () -> Unit,
     onCloud: () -> Unit,
+    onFritz: () -> Unit,
+    fritz: Boolean,
 ) {
     val unknown by vm.unknown.collectAsStateWithLifecycle()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
@@ -173,6 +182,7 @@ private fun ListScreen(
                         })
                         DropdownMenuItem(text = { Text("Status aktualisieren") }, onClick = { menu = false; vm.refreshAll() })
                         DropdownMenuItem(text = { Text("Verbindungsprotokoll") }, onClick = { menu = false; onLog() })
+                        DropdownMenuItem(text = { Text("FRITZ!Box-Freigabe") }, onClick = { menu = false; onFritz() })
                         DropdownMenuItem(text = { Text("Hilfe: Local Key") }, onClick = { menu = false; help = true })
                     }
                 },
@@ -199,7 +209,7 @@ private fun ListScreen(
                         OutlinedButton(onClick = { vm.allSwitch(false) }, Modifier.weight(1f)) { Text("Alle aus") }
                     }
                 }
-                items(lamps, key = { it.id }) { lamp -> LampCard(lamp, vm.controller(lamp), onClick = { onOpen(lamp) }) }
+                items(lamps, key = { it.id }) { lamp -> LampCard(lamp, vm.controller(lamp), fritz, onClick = { onOpen(lamp) }) }
             }
             if (unknown.isNotEmpty()) {
                 item {
@@ -244,7 +254,7 @@ private fun EmptyHint(onCloud: () -> Unit, onHelp: () -> Unit) {
 }
 
 @Composable
-private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit) {
+private fun LampCard(lamp: Lamp, controller: LampController, fritz: Boolean, onClick: () -> Unit) {
     val ui by controller.ui.collectAsStateWithLifecycle()
     val st = ui.state
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
@@ -260,6 +270,7 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                 val transient = ui.error != null && !offline && ui.failures in 1..2
                 Text(
                     when {
+                        ui.info != null -> ui.info!!
                         offline -> "Aus – ohne Strom (Lichtschalter?)"
                         transient -> "Verbindung kurz unterbrochen – wird automatisch wiederhergestellt …"
                         ui.error != null -> ui.error!!
@@ -274,7 +285,12 @@ private fun LampCard(lamp: Lamp, controller: LampController, onClick: () -> Unit
                     maxLines = 2,
                 )
             }
-            if (ui.error != null && st == null && !ui.offline) {
+            if (ui.loading && ui.info != null) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            } else if (fritz && ui.needsAccess && st == null) {
+                // Lampe im Netz, aber stumm: nur diese Lampe kurz freigeben
+                TextButton(onClick = { controller.connectViaInternet() }) { Text("Verbinden") }
+            } else if (ui.error != null && st == null && !ui.offline) {
                 IconButton(onClick = { controller.refresh() }) { Icon(Icons.Filled.Refresh, "Erneut versuchen") }
             } else {
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
@@ -333,6 +349,7 @@ private fun lerp(a: Color, b: Color, t: Float) =
 private fun DetailScreen(
     lamp: Lamp, controller: LampController, onBack: () -> Unit, onEdit: () -> Unit,
     onDiagnose: ((Diagnosis.Result?) -> Unit) -> Unit, onApplyVersion: (String) -> Unit,
+    fritz: Boolean = false,
 ) {
     val ui by controller.ui.collectAsStateWithLifecycle()
     var diagnosing by remember { mutableStateOf(false) }
@@ -372,6 +389,9 @@ private fun DetailScreen(
                 Switch(checked = st?.on == true, enabled = st != null, onCheckedChange = { controller.switch(it) })
             }
 
+            ui.info?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (ui.error != null && ui.offline) {
                 Text(
                     "Die Lampe ist nicht erreichbar – vermutlich am Lichtschalter ausgeschaltet. Sobald sie wieder " +
@@ -392,8 +412,13 @@ private fun DetailScreen(
                         TextButton(onClick = { controller.refresh() }) { Text("Erneut") }
                     }
                 }
+                if (fritz && ui.needsAccess) {
+                    Button(enabled = !ui.loading, onClick = { controller.connectViaInternet() }) {
+                        Text("Kurz übers Internet verbinden")
+                    }
+                }
                 OutlinedButton(
-                    enabled = !diagnosing && lamp.ip.isNotBlank(),
+                    enabled = !diagnosing && !ui.loading && lamp.ip.isNotBlank(),
                     onClick = {
                         diagnosing = true
                         onDiagnose { r -> diagnosing = false; diagnosis = r; diagnosisFailed = r == null }

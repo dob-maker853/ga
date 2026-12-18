@@ -156,6 +156,7 @@ class ResilientConnection(
                     "App (Tuya/Smart Life, Home Assistant) mit ihr verbunden (die meisten Lampen erlauben nur eine), " +
                     "oder sie ist frisch gekoppelt und braucht einmal kurz Internetzugang"),
                 lampSeen = true,
+                identityConfirmed = true, // die Lampe hat sich mit ihrer ID unter found.ip gemeldet
             )
         }
         if (found == null && last is DeviceUnreachableException && last.hostAlive) {

@@ -22,6 +22,9 @@ enum class LogKind(val title: String) {
     RECOVERED("Wieder erreichbar"),
     STALE("Verbindung von der Lampe geschlossen"),
     RESET("Verbindung von der Lampe zurückgesetzt"),
+    INTERNET_ACCESS("Kurz Internet freigegeben"),
+    ACCESS_FAILED("Freigabe fehlgeschlagen"),
+    ACCESS_REBLOCKED("Offene Freigabe nachträglich gesperrt"),
 }
 
 data class LogEntry(val time: Long, val lamp: String, val kind: LogKind, val detail: String)
@@ -60,6 +63,14 @@ class ConnectionLog(context: Context) {
             LogKind.RECOVERED -> lastProblem.remove(lampId)
             else -> {}
         }
+        val list = (listOf(LogEntry(System.currentTimeMillis(), lampName, kind, detail)) + _entries.value).take(MAX)
+        _entries.value = list
+        save(list)
+    }
+
+    /** Eintrag ohne Zusammenfassung gleichartiger Meldungen – für Vorgänge wie Internetfreigaben. */
+    @Synchronized
+    fun note(lampName: String, kind: LogKind, detail: String) {
         val list = (listOf(LogEntry(System.currentTimeMillis(), lampName, kind, detail)) + _entries.value).take(MAX)
         _entries.value = list
         save(list)

@@ -8,6 +8,8 @@ import de.lichtlokal.tuya.DeviceImport
 import de.lichtlokal.tuya.Diagnosis
 import de.lichtlokal.tuya.DiscoveredDevice
 import de.lichtlokal.tuya.ForceScan
+import de.lichtlokal.tuya.FritzBoxHostFilter
+import de.lichtlokal.tuya.InternetGate
 import de.lichtlokal.tuya.ImportedDevice
 import de.lichtlokal.tuya.TuyaCloudImport
 import de.lichtlokal.tuya.TuyaRegion
@@ -28,6 +30,10 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     private val scanner = LanScanner(app)
     private val controllers = linkedMapOf<String, LampController>()
     val log = ConnectionLog(app)
+    private val fritz = FritzStore(app)
+    private val _fritzConfigured = MutableStateFlow(fritz.load() != null)
+    /** FRITZ!Box-Freigabe eingerichtet? */
+    val fritzConfigured: StateFlow<Boolean> = _fritzConfigured
 
     private val _lamps = MutableStateFlow(store.load())
     val lamps: StateFlow<List<Lamp>> = _lamps
@@ -43,6 +49,8 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     val message: StateFlow<String?> = _message
 
     init {
+        // Absturzsicherung: Lampen, die beim letzten Mal freigegeben blieben, sofort wieder sperren
+        reblockPending()
         _lamps.value.forEach { controller(it).refresh() }
         // IP-Adressen können sich (DHCP) ändern – beim Start einmal im WLAN nachsehen.
         if (_lamps.value.isNotEmpty()) scan(quiet = true)
@@ -50,7 +58,10 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun controller(lamp: Lamp): LampController =
         controllers.getOrPut(lamp.id) {
-            LampController(lamp, viewModelScope, locate = ::locateBlocking, onLampChanged = ::persistQuiet, log = log)
+            LampController(
+                lamp, viewModelScope, locate = ::locateBlocking, onLampChanged = ::persistQuiet, log = log,
+                internetAccess = ::internetAccess,
+            )
         }
 
     // ------------------------------------------------------------ Lampen im WLAN wiederfinden
@@ -160,7 +171,99 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun stopWatching() { watchJob?.cancel(); watchJob = null }
+    fun stopWatching() {
+        watchJob?.cancel(); watchJob = null
+        reblockPending() // App verlässt den Vordergrund: nichts darf freigegeben bleiben (außer laufendem Aufbau)
+    }
+
+    // ------------------------------------------------------------ FRITZ!Box: kurze Freigabe einzelner Lampen
+
+    private fun filter(): FritzBoxHostFilter? = fritz.load()?.let { FritzBoxHostFilter(it.url, it.user, it.password) }
+
+    /** Für [LampController]: Freigabe-Funktion, oder null, wenn keine FRITZ!Box eingerichtet ist. */
+    private fun internetAccess(): ((String, () -> kotlinx.serialization.json.JsonObject?) -> kotlinx.serialization.json.JsonObject?)? {
+        val f = filter() ?: return null
+        val gate = InternetGate(
+            f,
+            onUnblocked = { fritz.addPending(it) },
+            onBlocked = { fritz.removePending(it) },
+            onReblockFailed = { ip, e ->
+                val name = _lamps.value.firstOrNull { it.ip == ip }?.name ?: ip
+                log.note(name, LogKind.ACCESS_FAILED,
+                    "Zurücksperren fehlgeschlagen (${e.message}) – wird beim Verlassen der App bzw. nächsten Start erneut versucht")
+            },
+        )
+        return { ip, probe ->
+            val ctx = getApplication<Application>()
+            val name = _lamps.value.firstOrNull { it.ip == ip }?.name ?: ip
+            // immer nur eine Freigabe gleichzeitig, prozessweit
+            AccessRegistry.exclusive(ip) {
+                // Vordergrunddienst: läuft weiter, wenn die App in den Hintergrund geht; beendet sich selbst,
+                // sobald AccessRegistry.active leer ist
+                AccessService.start(ctx, "$name wird verbunden – erhält kurz Internetzugang …")
+                gate.withTemporaryAccess(ip, probe = probe)
+            }
+        }
+    }
+
+    /** Sperrt alle Lampen wieder, deren Freigabe (z. B. wegen eines Absturzes) offen geblieben ist. */
+    private fun reblockPending() {
+        // laufende Verbindungsaufbauten nicht abbrechen – sie sperren selbst, sobald die Lampe antwortet
+        val open = fritz.pending() - AccessRegistry.active
+        if (open.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val f = filter() ?: return@launch
+            open.forEach { ip ->
+                val name = _lamps.value.firstOrNull { it.ip == ip }?.name ?: ip
+                runCatching { f.setBlocked(ip, true); fritz.removePending(ip) }
+                    .onSuccess { log.note(name, LogKind.ACCESS_REBLOCKED, "Freigabe war offen geblieben (z. B. nach Absturz) – jetzt gesperrt") }
+                    .onFailure { log.note(name, LogKind.ACCESS_FAILED, "Zurücksperren fehlgeschlagen: ${it.message} – wird beim nächsten Start erneut versucht") }
+            }
+        }
+    }
+
+    fun fritzConfig(): FritzStore.Config? = fritz.load()
+
+    fun saveFritz(url: String, user: String, password: String) {
+        fritz.save(FritzStore.Config(url.ifBlank { FritzBoxHostFilter.DEFAULT_URL }, user, password))
+        _fritzConfigured.value = true
+    }
+
+    fun clearFritz() { fritz.clear(); _fritzConfigured.value = false }
+
+    /** Prüft die Zugangsdaten und meldet den Internetzustand jeder Lampe. */
+    fun testFritz(onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                val f = filter() ?: return@withContext "Keine Zugangsdaten gespeichert."
+                runCatching {
+                    _lamps.value.filter { it.ip.isNotBlank() }.joinToString("\n") { l ->
+                        val a = f.wanAccess(l.ip)
+                        "${l.name}: " + when {
+                            a.granted -> "Internet frei"
+                            a.disallowed -> "gesperrt (durch die App steuerbar)"
+                            else -> "gesperrt durch Zugangsprofil – bitte in der FRITZ!Box auf „Standard“ stellen"
+                        }
+                    }.ifBlank { "Verbindung zur FRITZ!Box klappt. Noch keine Lampe mit IP-Adresse." }
+                }.getOrElse { it.message ?: it.javaClass.simpleName }
+            }
+            onResult(text)
+        }
+    }
+
+    /** Sperrt alle Lampen gerätebezogen (Ausgangszustand für die Einzelfreigabe). */
+    fun blockAllLamps(onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                val f = filter() ?: return@withContext "Keine Zugangsdaten gespeichert."
+                val lamps = _lamps.value.filter { it.ip.isNotBlank() }
+                val failed = lamps.mapNotNull { l -> runCatching { f.setBlocked(l.ip, true) }.exceptionOrNull()?.let { l.name to it } }
+                if (failed.isEmpty()) "${lamps.size} Lampe(n) gesperrt."
+                else "Gesperrt: ${lamps.size - failed.size}, Fehler: " + failed.joinToString { "${it.first} (${it.second.message})" }
+            }
+            onResult(text)
+        }
+    }
 
     fun refreshAll() = _lamps.value.forEach { controller(it).refresh() }
 
@@ -333,6 +436,8 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         // Auf dem Hauptthread: diese Lampe für die Dauer der Prüfung pausieren (Wächter, Befehle), da
         // die Lampe meist nur eine Verbindung erlaubt. Andere Lampen sind nicht betroffen.
         val c = controller(lamp)
+        // läuft gerade eine Internetfreigabe für diese Lampe, würden sich Prüfung und Freigabe stören
+        if (c.accessActive) { onResult(null); return }
         val others = _lamps.value.filter { it.id != lamp.id }.map { Diagnosis.Lamp(it.name, it.id, it.localKey) }
         c.paused = true
         viewModelScope.launch {
