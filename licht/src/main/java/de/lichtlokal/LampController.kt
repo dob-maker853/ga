@@ -87,8 +87,19 @@ class LampController(
             val l = lamp
             val version = ProtocolVersion.parse(l.version) ?: ProtocolVersion.V33
             runCatching { connection.close() } // die Lampe erlaubt meist nur eine Verbindung
-            _ui.update { it.copy(loading = true, info = "Lampe erhält kurz Internetzugang, bis sie antwortet … (kann einige Minuten dauern)") }
+            val start = System.currentTimeMillis()
+            fun progress() {
+                val s = (System.currentTimeMillis() - start) / 1000
+                _ui.update {
+                    it.copy(
+                        loading = true, error = null,
+                        info = "Verbindung wird aufgebaut – Lampe erhält kurz Internetzugang … (%d:%02d)".format(s / 60, s % 60),
+                    )
+                }
+            }
+            progress()
             val dps = access(l.ip) {
+                progress()
                 runCatching { TuyaClient(l.id, l.localKey, l.ip, version, 6668, 2500).use { it.status() } }.getOrNull()
             }
             if (dps == null) {
@@ -170,9 +181,9 @@ class LampController(
 
     /** @param silent ohne Ladeanzeige (Hintergrundabgleich) */
     fun refresh(silent: Boolean = false) {
-        if (paused) return
+        if (paused || accessRunning.get()) return
         scope.launch(Dispatchers.IO) {
-            if (paused) return@launch
+            if (paused || accessRunning.get()) return@launch
             if (!silent) _ui.update { it.copy(loading = true) }
             try {
                 val dps = withClient { it.status() }
@@ -207,12 +218,14 @@ class LampController(
 
     /** Zeigt die Änderung sofort an (optimistisch) und reiht den Befehl ein. */
     private fun command(optimistic: (BulbState) -> BulbState, build: (BulbScheme) -> Map<String, JsonElement>) {
+        if (accessRunning.get()) return // während des Verbindungsaufbaus keine Anzeige ändern, die nicht gesendet wird
         val sch = scheme ?: run { refresh(); return }
         _ui.update { ui -> ui.copy(state = ui.state?.let(optimistic), error = null) }
         commands.trySend(build(sch))
     }
 
     private fun runCommand(dps: Map<String, JsonElement>) {
+        if (accessRunning.get()) return // Verbindungsaufbau läuft; Befehl danach erneut auslösen
         if (paused) {
             _ui.update { it.copy(error = "Verbindungsprüfung läuft – bitte kurz warten") }
             return
