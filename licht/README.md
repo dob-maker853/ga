@@ -96,6 +96,32 @@ Local Key nur beim Neukoppeln über die Tuya-Cloud (tinytuya-README, tuya-local-
 Netzwerk → Gerät bearbeiten → „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“*).
 Das beseitigt die häufigste Ursache überhaupt.
 
+## Kurze Internetfreigabe über die FRITZ!Box (optional)
+
+Manche Lampen reagieren nach dem Einschalten ohne Internet lokal erst, wenn sie kurz die Tuya-Cloud
+erreicht haben. Ist die FRITZ!Box eingerichtet (⋮ → *FRITZ!Box-Freigabe*), gilt:
+
+* Alle Lampen bleiben **gesperrt**. Die App gibt nie mehrere Lampen gleichzeitig frei.
+* Nur wenn du **eine bestimmte Lampe bedienst** und **genau diese** lokal nicht antwortet, gibt die App
+  **nur sie** frei. Bei Lampen ohne bekannten Zustand tippst du dafür auf „Verbinden“.
+* **Sobald die Lampe lokal antwortet, wird sie sofort wieder gesperrt.** Erst danach führt die App den
+  Befehl aus, lokal und ohne Internet.
+* Antwortet sie nach 3 Minuten noch nicht, wird sie ebenfalls wieder gesperrt.
+* Absicherung: Beim Verlassen der App und beim nächsten Start sperrt die App jede Lampe, deren Freigabe
+  offen geblieben ist, z. B. nach einem Absturz.
+
+Einrichtung (einmalig):
+1. FRITZ!Box: *Heimnetz → Netzwerk → Netzwerkeinstellungen → „Zugriff für Anwendungen zulassen“*.
+2. *System → FRITZ!Box-Benutzer*: eigenen Benutzer anlegen, Recht „FRITZ!Box Einstellungen“.
+3. In der App eintragen, speichern, dann „Alle Lampen jetzt sperren“.
+4. *Internet → Filter → Kindersicherung*: bei den Lampen das Zugangsprofil **„Standard“** wählen. Ein
+   Profil „gesperrt“ kann die App nicht aufheben. Die Sperre übernimmt dann die gerätebezogene Sperre,
+   die die App steuert. „Verbindung testen“ zeigt für jede Lampe, ob das stimmt.
+
+Technik: FRITZ!Box-Schnittstelle TR-064, Dienst `X_AVM-DE_HostFilter` (`DisallowWANAccessByIP`,
+`GetWANAccessByIP`), [AVM-Spezifikation](https://fritz.com/fileadmin/user_upload/Global/Service/Schnittstellen/x_hostfilterSCPD.pdf).
+Das Kennwort liegt verschlüsselt im Android-Schlüsselspeicher.
+
 ## Fehlersuche
 
 | Meldung | Ursache / Abhilfe |
