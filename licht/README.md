@@ -106,7 +106,8 @@ erreicht haben. Ist die FRITZ!Box eingerichtet (⋮ → *FRITZ!Box-Freigabe*), g
   **nur sie** frei. Bei Lampen ohne bekannten Zustand tippst du dafür auf „Verbinden“.
 * **Sobald die Lampe lokal antwortet, wird sie sofort wieder gesperrt.** Erst danach führt die App den
   Befehl aus, lokal und ohne Internet.
-* Antwortet sie nach 3 Minuten noch nicht, wird sie ebenfalls wieder gesperrt.
+* Antwortet sie nach 5 Minuten noch nicht, wird sie ebenfalls wieder gesperrt. Die Freigabe kann bei der
+  FRITZ!Box einige Sekunden bis Minuten dauern.
 * Absicherung: Beim Verlassen der App und beim nächsten Start sperrt die App jede Lampe, deren Freigabe
   offen geblieben ist, z. B. nach einem Absturz.
 

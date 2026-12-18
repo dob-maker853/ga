@@ -87,14 +87,14 @@ class LampController(
             val l = lamp
             val version = ProtocolVersion.parse(l.version) ?: ProtocolVersion.V33
             runCatching { connection.close() } // die Lampe erlaubt meist nur eine Verbindung
-            _ui.update { it.copy(loading = true, info = "Lampe erhält kurz Internetzugang, bis sie antwortet …") }
+            _ui.update { it.copy(loading = true, info = "Lampe erhält kurz Internetzugang, bis sie antwortet … (kann einige Minuten dauern)") }
             val dps = access(l.ip) {
                 runCatching { TuyaClient(l.id, l.localKey, l.ip, version, 6668, 2500).use { it.status() } }.getOrNull()
             }
             if (dps == null) {
                 _ui.update {
                     it.copy(loading = false, info = null, needsAccess = true,
-                        error = "Die Lampe hat auch mit kurzem Internetzugang nicht geantwortet (3 min). Sie ist wieder gesperrt.")
+                        error = "Die Lampe hat auch mit Internetzugang nicht geantwortet (5 min). Sie ist wieder gesperrt.")
                 }
                 return false
             }

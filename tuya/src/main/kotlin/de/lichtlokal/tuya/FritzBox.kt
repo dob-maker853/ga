@@ -169,18 +169,22 @@ class InternetGate(
     private val onUnblocked: (String) -> Unit = {},
     private val onBlocked: (String) -> Unit = {},
 ) {
-    fun <T : Any> withTemporaryAccess(ip: String, maxWaitMs: Long = 180_000, intervalMs: Long = 3000, probe: () -> T?): T? {
+    fun <T : Any> withTemporaryAccess(ip: String, maxWaitMs: Long = 300_000, intervalMs: Long = 3000, probe: () -> T?): T? {
         onUnblocked(ip)
         try {
             filter.setBlocked(ip, false)
-            // Die FRITZ!Box übernimmt die Änderung nicht immer sofort: bis zu 5 s nachfragen.
-            var state = filter.wanAccess(ip)
-            var waited = 0L
-            while (!state.granted && waited < 5000) {
-                sleep(1000); waited += 1000
-                state = filter.wanAccess(ip)
+            // Maßgeblich ist, ob die *Lampe* antwortet – nicht, wann die FRITZ!Box die Freigabe meldet
+            // (das kann dauern). Daher sofort die Lampe abfragen.
+            val deadline = clock() + maxWaitMs
+            while (true) {
+                val r = runCatching(probe).getOrNull()
+                if (r != null) return r
+                if (clock() >= deadline) break
+                sleep(intervalMs)
             }
-            if (!state.granted) {
+            // Keine Antwort: Lag es an einer Sperre, die die App nicht aufheben kann?
+            val state = runCatching { filter.wanAccess(ip) }.getOrNull()
+            if (state != null && !state.granted) {
                 throw FritzBoxException(
                     "Die FRITZ!Box gibt den Internetzugang nicht frei (Zustand: ${state.access ?: "gesperrt"}, " +
                         "Gerätesperre ${if (state.disallowed) "an" else "aus"}). " +
@@ -188,13 +192,7 @@ class InternetGate(
                         "Kindersicherung auf „Standard“ stellen; die App sperrt die Lampe selbst.",
                 )
             }
-            val deadline = clock() + maxWaitMs
-            while (true) {
-                val r = runCatching(probe).getOrNull()
-                if (r != null) return r
-                if (clock() >= deadline) return null
-                sleep(intervalMs)
-            }
+            return null
         } finally {
             // sofort wieder sperren – bei Erfolg, Zeitüberschreitung oder Fehler
             filter.setBlocked(ip, true)

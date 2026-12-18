@@ -120,13 +120,16 @@ class FritzBoxTest {
 
     @Test fun gateReportsProfileBlockAndStaysBlocked() {
         val f = RecordingFilter(denyByProfile = true)
-        val e = assertFailsWith<FritzBoxException> { InternetGate(f, sleep = {}).withTemporaryAccess("ip") { "x" } }
+        var now = 0L
+        // Lampe antwortet nicht, und die FRITZ!Box meldet weiter „gesperrt“ → Hinweis auf Zugangsprofil
+        val e = assertFailsWith<FritzBoxException> {
+            InternetGate(f, sleep = { now += it }, clock = { now }).withTemporaryAccess("ip", maxWaitMs = 10_000) { null }
+        }
         assertTrue("Zugangsprofil" in e.message!!)
         assertTrue(f.blocked)
-        assertFalse(f.log.contains("probe"))
     }
 
-    /** Die FRITZ!Box meldet die Freigabe erst nach kurzer Verzögerung – die App wartet darauf. */
+    /** Die FRITZ!Box meldet die Freigabe erst verzögert – die App fragt trotzdem sofort die Lampe ab. */
     @Test fun gateWaitsForDelayedUnblock() {
         var queries = 0
         val f = object : HostFilter {
