@@ -31,6 +31,8 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     private val controllers = linkedMapOf<String, LampController>()
     val log = ConnectionLog(app)
     private val fritz = FritzStore(app)
+    /** IPs mit gerade laufendem Verbindungsaufbau – werden beim Verlassen der App nicht abgebrochen. */
+    private val activeAccess: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val _fritzConfigured = MutableStateFlow(fritz.load() != null)
     /** FRITZ!Box-Freigabe eingerichtet? */
     val fritzConfigured: StateFlow<Boolean> = _fritzConfigured
@@ -173,7 +175,7 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopWatching() {
         watchJob?.cancel(); watchJob = null
-        reblockPending() // App verlässt den Vordergrund: nichts darf freigegeben bleiben
+        reblockPending() // App verlässt den Vordergrund: nichts darf freigegeben bleiben (außer laufendem Aufbau)
     }
 
     // ------------------------------------------------------------ FRITZ!Box: kurze Freigabe einzelner Lampen
@@ -183,13 +185,29 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     /** Für [LampController]: Freigabe-Funktion, oder null, wenn keine FRITZ!Box eingerichtet ist. */
     private fun internetAccess(): ((String, () -> kotlinx.serialization.json.JsonObject?) -> kotlinx.serialization.json.JsonObject?)? {
         val f = filter() ?: return null
-        val gate = InternetGate(f, onUnblocked = { fritz.addPending(it) }, onBlocked = { fritz.removePending(it) })
-        return { ip, probe -> gate.withTemporaryAccess(ip, probe = probe) }
+        val gate = InternetGate(
+            f,
+            onUnblocked = { fritz.addPending(it); activeAccess.add(it) },
+            onBlocked = { fritz.removePending(it); activeAccess.remove(it) },
+        )
+        return { ip, probe ->
+            val ctx = getApplication<Application>()
+            val name = _lamps.value.firstOrNull { it.ip == ip }?.name ?: ip
+            // Vordergrunddienst: läuft auch weiter, wenn die App in den Hintergrund geht
+            AccessService.start(ctx, "$name wird verbunden – erhält kurz Internetzugang …")
+            try {
+                gate.withTemporaryAccess(ip, probe = probe)
+            } finally {
+                activeAccess.remove(ip) // auch falls das Zurücksperren scheiterte (bleibt dann als „offen“ gemerkt)
+                if (activeAccess.isEmpty()) AccessService.stop(ctx)
+            }
+        }
     }
 
     /** Sperrt alle Lampen wieder, deren Freigabe (z. B. wegen eines Absturzes) offen geblieben ist. */
     private fun reblockPending() {
-        val open = fritz.pending()
+        // laufende Verbindungsaufbauten nicht abbrechen – sie sperren selbst, sobald die Lampe antwortet
+        val open = fritz.pending() - activeAccess
         if (open.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val f = filter() ?: return@launch

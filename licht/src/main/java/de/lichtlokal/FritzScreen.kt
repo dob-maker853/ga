@@ -29,6 +29,10 @@ fun FritzScreen(vm: LightsViewModel, onBack: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Android 13+: Erlaubnis für die Benachrichtigung während des Verbindungsaufbaus
+    val notifPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
 
     Scaffold(
         topBar = {
@@ -71,6 +75,9 @@ fun FritzScreen(vm: LightsViewModel, onBack: () -> Unit) {
                     enabled = user.isNotBlank() && (password.isNotEmpty() || existing != null),
                     onClick = {
                         vm.saveFritz(url, user, password.ifEmpty { existing?.password ?: "" })
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
                         password = ""
                         result = "Gespeichert. Das Kennwort liegt verschlüsselt auf diesem Handy."
                     },

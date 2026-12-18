@@ -108,8 +108,11 @@ erreicht haben. Ist die FRITZ!Box eingerichtet (⋮ → *FRITZ!Box-Freigabe*), g
   Befehl aus, lokal und ohne Internet.
 * Antwortet sie nach 5 Minuten noch nicht, wird sie ebenfalls wieder gesperrt. Die Freigabe kann bei der
   FRITZ!Box einige Sekunden bis Minuten dauern.
-* Absicherung: Beim Verlassen der App und beim nächsten Start sperrt die App jede Lampe, deren Freigabe
-  offen geblieben ist, z. B. nach einem Absturz.
+* Der Verbindungsaufbau läuft auch weiter, wenn du die App verlässt oder den Bildschirm ausschaltest.
+  Währenddessen zeigt Android eine Benachrichtigung („… wird verbunden“). Sie verschwindet, sobald die
+  Lampe wieder gesperrt ist.
+* Absicherung: Beim Verlassen der App sperrt sie jede Freigabe, die nicht gerade aufgebaut wird. Beim
+  nächsten Start sperrt sie jede, die offen geblieben ist, z. B. nach einem Absturz.
 
 Einrichtung (einmalig):
 1. FRITZ!Box: *Heimnetz → Netzwerk → Netzwerkeinstellungen → „Zugriff für Anwendungen zulassen“*.
